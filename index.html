@@ -128,6 +128,8 @@
     <button class="tab active" data-view="semana" type="button">📅 Semana da equipe</button>
     <button class="tab" data-view="obras" type="button">🏠 Obras</button>
     <button class="tab" data-view="pessoas" type="button">👷 Pessoas</button>
+    <button class="tab" data-view="equipe" type="button">🔑 Acesso da equipe</button>
+    <button class="tab" data-view="historico" type="button">🕘 Histórico</button>
   </nav>
 
   <section class="stats" id="stats"></section>
@@ -185,10 +187,33 @@
       <div id="pessoasList"></div>
     </div>
   </section>
+  <section id="view-equipe" style="display:none">
+    <div class="panel">
+      <div class="panel-head">
+        <div><h2>Acesso da equipe</h2>
+        <p>Convide outros e-mails para ver e editar os mesmos dados. Cada pessoa entra com o próprio login e senha — nada de compartilhar senha.</p></div>
+        <div class="spacer"></div>
+        <button class="btn primary" id="inviteBtn" type="button">+ Convidar e-mail</button>
+      </div>
+      <div id="equipeList"></div>
+    </div>
+  </section>
+
+  <section id="view-historico" style="display:none">
+    <div class="panel">
+      <div class="panel-head">
+        <div><h2>Histórico de alterações</h2>
+        <p>Toda criação, edição e exclusão fica registrada no banco com quem fez e quando. O histórico não pode ser apagado pelo aplicativo.</p></div>
+        <div class="spacer"></div>
+        <button class="btn" id="refreshHistoricoBtn" type="button">Atualizar</button>
+      </div>
+      <div id="historicoList"></div>
+    </div>
+  </section>
 </main>
 
 <footer>
-  Código-fonte pensado para ficar no <strong>GitHub</strong> e dados no <strong>Supabase</strong> (tabelas <code>pessoas</code>, <code>obras</code> e <code>alocacoes</code>).
+  Código-fonte pensado para ficar no <strong>GitHub</strong> e dados no <strong>Supabase</strong> (tabelas <code>pessoas</code>, <code>obras</code>, <code>alocacoes</code>, <code>equipe_membros</code> e <code>historico_alteracoes</code>).
   Sem Supabase conectado, o app funciona em modo local neste navegador para você testar.
   Nunca coloque a chave <code>service_role</code> no app — use apenas a chave pública <code>anon/publishable</code>, protegida por login e pelas regras RLS do arquivo <code>supabase/schema.sql</code>.
 </footer>
@@ -218,6 +243,10 @@ let currentUser = null;
 let data = JSON.parse(localStorage.getItem("obra_data_v1") || '{"pessoas":[],"obras":[],"alocacoes":[]}');
 let weekStart = startOfWeek(new Date());
 let view = "semana";
+let members = [];          // convites/acessos da equipe (equipe_membros)
+let historico = [];        // log de alterações (historico_alteracoes)
+let workspaceOwnerId = null; // dono dos dados compartilhados
+let myRole = "dono";       // dono | admin | editor | leitor
 
 function uid(){ return crypto.randomUUID ? crypto.randomUUID() : "id-"+Date.now()+"-"+Math.random().toString(16).slice(2); }
 function esc(v){ return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -267,17 +296,19 @@ function bindEvents(){
   $("#newObraBtn").onclick=()=>openObraForm();
   $("#newPessoaBtn").onclick=()=>openPessoaForm();
   $("#settingsBtn").onclick=openSettings;
-  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[]}; notice("Você saiu. Faça login para ver os dados do Supabase."); render(); };
+  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[]}; members=[]; historico=[]; workspaceOwnerId=null; myRole="dono"; notice("Você saiu. Faça login para ver os dados do Supabase."); render(); };
+  $("#inviteBtn").onclick=openInviteForm;
+  $("#refreshHistoricoBtn").onclick=async()=>{ await loadHistorico(); renderHistorico(); };
   $("#searchObras").oninput=renderObras;
   $("#searchPessoas").oninput=renderPessoas;
 }
 
 function render(){
   $$(".tab").forEach(t=>t.classList.toggle("active",t.dataset.view===view));
-  ["semana","obras","pessoas"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
+  ["semana","obras","pessoas","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
   const badge=$("#modeBadge");
   if(supabaseClient && currentUser){
-    badge.innerHTML=`<span class="dot on"></span><span>Supabase conectado · ${esc(currentUser.email||"")}</span>`;
+    badge.innerHTML=`<span class="dot on"></span><span>Supabase conectado · ${esc(currentUser.email||"")} · ${esc(myRole)}</span>`;
     $("#logoutBtn").style.display="";
   }else if(supabaseClient){
     badge.innerHTML=`<span class="dot"></span><span>Supabase configurado · aguardando login</span>`;
@@ -286,7 +317,7 @@ function render(){
     badge.innerHTML=`<span class="dot"></span><span>Modo local (teste neste navegador)</span>`;
     $("#logoutBtn").style.display="none";
   }
-  renderStats(); renderBoard(); renderObras(); renderPessoas();
+  renderStats(); renderBoard(); renderObras(); renderPessoas(); renderEquipe(); renderHistorico();
 }
 
 function renderStats(){
@@ -414,21 +445,45 @@ function renderPessoas(){
 
 /* ---------- Persistência: Supabase ou local ---------- */
 async function loadFromSupabase(){
+  // Aceita convite pendente para o meu e-mail (liga o acesso à minha conta)
+  if(currentUser?.email){
+    await supabaseClient.from("equipe_membros")
+      .update({member_user_id:currentUser.id})
+      .eq("member_email", currentUser.email.toLowerCase())
+      .is("member_user_id", null);
+  }
+  const m=await supabaseClient.from("equipe_membros").select("*").order("created_at");
+  if(m.error){
+    throw new Error("Falta ativar o compartilhamento no banco: rode o arquivo supabase/compartilhamento-e-historico.sql no SQL Editor do Supabase. ("+(m.error.message||m.error)+")");
+  }
+  members=m.data||[];
+  const mine=members.find(x=>x.member_user_id===currentUser.id && x.owner_id!==currentUser.id);
+  workspaceOwnerId=mine ? mine.owner_id : currentUser.id;
+  myRole=mine ? mine.papel : "dono";
   const [p,o,a]=await Promise.all([
-    supabaseClient.from("pessoas").select("*").order("nome"),
-    supabaseClient.from("obras").select("*").order("data_inicio"),
-    supabaseClient.from("alocacoes").select("*").order("data_inicio")
+    supabaseClient.from("pessoas").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
+    supabaseClient.from("obras").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
+    supabaseClient.from("alocacoes").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio")
   ]);
   const err=p.error||o.error||a.error;
   if(err) throw err;
   data={pessoas:p.data||[],obras:o.data||[],alocacoes:a.data||[]};
+  await loadHistorico();
 }
+async function loadHistorico(){
+  if(!supabaseClient || !currentUser || !workspaceOwnerId){ historico=[]; return; }
+  const h=await supabaseClient.from("historico_alteracoes").select("*")
+    .eq("owner_id",workspaceOwnerId).order("created_at",{ascending:false}).limit(100);
+  historico=h.error ? [] : (h.data||[]);
+}
+function canEdit(){ return myRole!=="leitor"; }
 async function persist(table, record){
   if(supabaseClient && !currentUser){
     throw new Error("Faça login primeiro (botão Entrar no aviso no topo) para salvar no Supabase.");
   }
   if(supabaseClient && currentUser){
-    const payload={...record, owner_id:currentUser.id};
+    if(!canEdit()) throw new Error("Seu acesso é somente leitura (leitor). Peça ao dono para mudar seu papel para editor.");
+    const payload={...record, owner_id:workspaceOwnerId||currentUser.id};
     const exists=data[table].some(r=>r.id===record.id);
     const query=exists
       ? supabaseClient.from(table).update(payload).eq("id",record.id).select().single()
@@ -437,6 +492,7 @@ async function persist(table, record){
     if(error) throw error;
     const i=data[table].findIndex(r=>r.id===saved.id);
     if(i>=0) data[table][i]=saved; else data[table].push(saved);
+    await loadHistorico();
     return saved;
   }
   const i=data[table].findIndex(r=>r.id===record.id);
@@ -445,6 +501,7 @@ async function persist(table, record){
 }
 async function removeRecord(table,id){
   if(supabaseClient && currentUser){
+    if(!canEdit()) throw new Error("Seu acesso é somente leitura (leitor).");
     const {error}=await supabaseClient.from(table).delete().eq("id",id);
     if(error) throw error;
   }
@@ -460,6 +517,89 @@ async function deleteRecord(table,id,label){
   if(!confirm(`Excluir ${label}? Essa ação não pode ser desfeita.`)) return;
   try{ await removeRecord(table,id); notice("Registro excluído.","ok"); render(); }
   catch(e){ console.error(e); notice("Não consegui excluir: "+esc(e.message||e),"err"); }
+}
+
+/* ---------- Equipe e histórico ---------- */
+const PAPEL={dono:"Dono",admin:"Admin — gerencia acessos e edita",editor:"Editor — vê e edita",leitor:"Leitor — só vê"};
+function renderEquipe(){
+  const el=$("#equipeList"); if(!el) return;
+  if(!supabaseClient || !currentUser){
+    el.innerHTML=`<div class="empty"><h3>Faça login para gerenciar acessos</h3>
+      <p>O compartilhamento funciona com o Supabase conectado e você logado.</p></div>`;
+    return;
+  }
+  const isOwner=myRole==="dono"||myRole==="admin";
+  const rows=members.filter(m=>m.owner_id===workspaceOwnerId);
+  el.innerHTML=`<div class="grid">
+    <article class="card"><h3>👑 ${myRole==="dono"?"Você (dono dos dados)":"Dados compartilhados com você"}</h3>
+      <p>${esc(currentUser.email||"")} · seu papel: <strong>${esc(PAPEL[myRole]||myRole)}</strong></p>
+      <p>${myRole==="dono"?"Convide o e-mail de quem vai trabalhar com você. A pessoa cria a conta dela neste mesmo endereço do app e, ao entrar, passa a ver os mesmos dados.":"Você está vendo os dados compartilhados pelo dono. Suas alterações ficam registradas no histórico com seu e-mail."}</p>
+    </article>
+    ${rows.map(m=>`<article class="card">
+      <h3>${m.member_user_id?"✅":"⏳"} ${esc(m.member_email)}</h3>
+      <p>${esc(PAPEL[m.papel]||m.papel)}</p>
+      <p>${m.member_user_id?"Acesso ativo — já entrou no app.":"Convite pendente — aguardando a pessoa criar a conta com este e-mail e entrar."}</p>
+      ${isOwner?`<div class="card-actions"><button class="btn small danger" onclick="removeMember('${m.id}','${esc(m.member_email)}')">Remover acesso</button></div>`:""}
+    </article>`).join("")}
+  </div>`;
+}
+function openInviteForm(){
+  if(!supabaseClient || !currentUser){ alert("Faça login primeiro."); openAuth(); return; }
+  if(!(myRole==="dono"||myRole==="admin")){ alert("Só o dono ou um admin pode convidar."); return; }
+  openModal(`<h2>Convidar para a equipe</h2>
+  <p class="sub">A pessoa cria a conta dela neste mesmo endereço do app, usando este e-mail. Ao entrar, ela passa a ver os mesmos dados que você.</p>
+  <form id="inviteForm"><div class="form">
+    ${field("E-mail da pessoa *","member_email","","email","required placeholder='nome@exemplo.com'")}
+    <div class="field"><label for="f_papel">Papel</label><select id="f_papel" name="papel">
+      <option value="editor" selected>Editor — vê e edita</option>
+      <option value="leitor">Leitor — só vê</option>
+      <option value="admin">Admin — gerencia acessos e edita</option>
+    </select></div>
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">Convidar</button></div></form>`);
+  $("#inviteForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    const email=v.member_email.trim().toLowerCase();
+    if(email===(currentUser.email||"").toLowerCase()){ alert("Esse é o seu próprio e-mail."); return; }
+    try{
+      const {error}=await supabaseClient.from("equipe_membros")
+        .insert({owner_id:workspaceOwnerId,member_email:email,papel:v.papel});
+      if(error) throw error;
+      await loadFromSupabase(); closeModal();
+      notice(`Convite criado para <strong>${esc(email)}</strong>. Peça para a pessoa abrir o app, criar a conta com esse e-mail e entrar.`,"ok");
+      render();
+    }catch(err){ alert("Erro ao convidar: "+(err.message||err)); }
+  };
+}
+async function removeMember(id,email){
+  if(!confirm(`Remover o acesso de ${email}? A pessoa deixa de ver os dados compartilhados.`)) return;
+  try{
+    const {error}=await supabaseClient.from("equipe_membros").delete().eq("id",id);
+    if(error) throw error;
+    await loadFromSupabase(); notice("Acesso removido.","ok"); render();
+  }catch(err){ alert("Erro ao remover: "+(err.message||err)); }
+}
+function renderHistorico(){
+  const el=$("#historicoList"); if(!el) return;
+  if(!supabaseClient || !currentUser){
+    el.innerHTML=`<div class="empty"><h3>Faça login para ver o histórico</h3></div>`; return;
+  }
+  if(!historico.length){
+    el.innerHTML=`<div class="empty"><h3>Nenhuma alteração registrada ainda</h3>
+      <p>Assim que alguém criar, editar ou excluir algo, aparece aqui com nome e horário.</p></div>`; return;
+  }
+  const ACAO={insert:"➕ criou",update:"✏️ editou",delete:"🗑️ excluiu"};
+  const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"alocação",equipe_membros:"acesso da equipe"};
+  el.innerHTML=`<div style="padding:8px 16px 16px">${historico.map(h=>{
+    const dados=h.dados_novos||h.dados_anteriores||{};
+    const nome=dados.nome||dados.member_email||"";
+    const quando=new Date(h.created_at).toLocaleString("pt-BR");
+    return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:11px 4px;border-bottom:1px solid var(--line)">
+      <span style="min-width:190px;color:var(--muted);font-size:13.5px">${esc(quando)}</span>
+      <span><strong>${esc(h.usuario_email||"usuário")}</strong> ${esc(ACAO[h.acao]||h.acao)}
+      ${esc(TABELA[h.tabela]||h.tabela)}${nome?` — <strong>${esc(nome)}</strong>`:""}</span></div>`;
+  }).join("")}</div>`;
 }
 
 /* ---------- Formulários ---------- */

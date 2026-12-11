@@ -9,6 +9,10 @@ Aplicativo web para gerenciar obras e a semana da equipe:
   - Se a pessoa ficar em duas obras no mesmo dia, o app marca o **conflito** em vermelho.
   - Contadores no topo: obras da semana, pessoas alocadas, dias livres e conflitos.
   - Botão de imprimir a agenda da semana.
+- **Acesso da equipe**: o dono convida outros e-mails (admin, editor ou leitor);
+  cada pessoa entra com o próprio login e vê/edita os mesmos dados.
+- **Histórico de alterações**: toda criação, edição e exclusão fica registrada
+  no banco com quem fez e quando — e não pode ser apagada pelo app.
 
 **Código-fonte no GitHub. Banco de dados no Supabase.** Sem Supabase conectado, o app roda em modo local (dados só neste navegador) para testar.
 
@@ -18,7 +22,8 @@ Aplicativo web para gerenciar obras e a semana da equipe:
 controle-de-obra/
 ├── index.html          # o aplicativo inteiro (HTML + CSS + JavaScript)
 ├── supabase/
-│   └── schema.sql      # tabelas pessoas, obras e alocacoes + segurança (RLS)
+│   ├── schema.sql      # banco completo (tabelas, RLS, equipe e histórico)
+│   └── compartilhamento-e-historico.sql  # atualização p/ bancos já criados
 └── README.md
 ```
 
@@ -78,6 +83,8 @@ Depois de publicar, abra o endereço, conecte o Supabase (passo 2) e faça login
 | `pessoas` | nome, funcao, telefone, observacoes, ativo |
 | `obras` | nome, cliente, endereco, cidade, data_inicio, data_fim, status, cor, observacoes |
 | `alocacoes` | pessoa_id, obra_id, data_inicio, data_fim, observacoes |
+| `equipe_membros` | owner_id, member_email, member_user_id, papel (admin/editor/leitor) |
+| `historico_alteracoes` | tabela, registro_id, acao, usuario_id, usuario_email, dados antes/depois, created_at |
 
 A agenda da semana é montada a partir de `alocacoes`: para cada pessoa e cada dia,
 se não houver alocação cobrindo aquele dia, o dia está **livre** para um novo projeto.
@@ -87,5 +94,4 @@ Uma alocação pode ser mais curta que a obra (ex.: a pessoa só vai de quarta a
 
 - Custos e pagamentos por obra/pessoa (diárias).
 - Fotos e documentos da obra (Supabase Storage).
-- Compartilhar a agenda da semana com a equipe (link somente leitura).
 - Avisos de obra terminando e de dias livres na próxima semana.
