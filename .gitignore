@@ -1,0 +1,7 @@
+# Nunca envie chaves ou configurações locais para o GitHub
+.env
+.env.*
+!.env.example
+config.local.js
+node_modules/
+.DS_Store

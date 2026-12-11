@@ -1,0 +1,653 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controle de Obra — Semana da Equipe</title>
+<meta name="description" content="Gerencie obras, pessoas e a agenda semanal da equipe. Código no GitHub, banco de dados no Supabase.">
+<style>
+  :root{
+    --bg:#f4f6f8; --card:#fff; --text:#17202a; --muted:#667085; --line:#e2e8f0;
+    --brand:#b45309; --brand2:#92400e; --ok:#15803d; --ok-bg:#dcfce7;
+    --danger:#b91c1c; --danger-bg:#fee2e2; --warn:#b45309; --warn-bg:#fef3c7;
+    --radius:14px; --shadow:0 8px 24px rgba(15,23,42,.08);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--text)}
+  button,input,select,textarea{font:inherit}
+  button{cursor:pointer}
+  .topbar{position:sticky;top:0;z-index:20;background:#111827;color:#fff;box-shadow:var(--shadow)}
+  .topbar-inner{max-width:1440px;margin:auto;padding:14px 20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  .logo{width:42px;height:42px;border-radius:11px;background:linear-gradient(135deg,#f59e0b,#b45309);display:grid;place-items:center;font-size:22px}
+  .title h1{margin:0;font-size:20px;letter-spacing:-.02em}
+  .title p{margin:2px 0 0;color:#cbd5e1;font-size:13px}
+  .spacer{flex:1}
+  .badge{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;background:#1f2937;color:#e5e7eb;font-size:12.5px;border:1px solid #374151}
+  .dot{width:8px;height:8px;border-radius:50%;background:#f59e0b}
+  .dot.on{background:#22c55e}
+  .btn{border:1px solid var(--line);background:#fff;color:var(--text);padding:9px 14px;border-radius:10px;font-weight:600}
+  .btn:hover{filter:brightness(.98)}
+  .btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+  .btn.primary:hover{background:var(--brand2)}
+  .btn.dark{background:#1f2937;border-color:#374151;color:#fff}
+  .btn.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+  .btn.small{padding:6px 10px;font-size:13px;border-radius:8px}
+  .btn.ghost{border-color:transparent;background:transparent}
+  main{max-width:1440px;margin:auto;padding:20px}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+  .tab{border:1px solid var(--line);background:#fff;padding:10px 16px;border-radius:999px;font-weight:700;color:var(--muted)}
+  .tab.active{background:#111827;color:#fff;border-color:#111827}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;box-shadow:0 2px 8px rgba(15,23,42,.04)}
+  .stat b{display:block;font-size:28px;letter-spacing:-.03em}
+  .stat span{color:var(--muted);font-size:13px}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 2px 8px rgba(15,23,42,.04);overflow:hidden}
+  .panel-head{padding:16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .panel-head h2{margin:0;font-size:18px}
+  .panel-head p{margin:3px 0 0;color:var(--muted);font-size:13.5px;width:100%}
+  .week-nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .week-label{font-weight:800;font-size:16px;min-width:230px;text-align:center}
+  select,input[type="search"]{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:#fff}
+  .board-wrap{overflow:auto}
+  table.board{border-collapse:separate;border-spacing:0;width:100%;min-width:980px}
+  .board th,.board td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:10px;vertical-align:top}
+  .board th{background:#f8fafc;text-align:left;font-size:13px;color:var(--muted)}
+  .board th.today{background:#fff7ed;color:var(--brand2)}
+  .board td.person{position:sticky;left:0;background:#fff;min-width:210px;z-index:2}
+  .person-name{font-weight:800}
+  .person-meta{color:var(--muted);font-size:12.5px;margin-top:2px}
+  .free-days{margin-top:8px;display:inline-block;background:var(--ok-bg);color:var(--ok);font-weight:700;font-size:12px;padding:3px 8px;border-radius:999px}
+  .free-days.none{background:#f1f5f9;color:var(--muted)}
+  .cell{min-width:150px;height:86px}
+  .cell.today{background:#fffbf5}
+  .alloc{border-radius:10px;padding:8px 9px;margin-bottom:6px;color:#fff;cursor:pointer;border:2px solid transparent}
+  .alloc:hover{filter:brightness(1.06)}
+  .alloc.conflict{border-color:var(--danger);box-shadow:0 0 0 2px var(--danger-bg)}
+  .alloc b{display:block;font-size:13.5px;line-height:1.25}
+  .alloc span{display:block;font-size:12px;opacity:.92;margin-top:2px;line-height:1.3}
+  .empty-cell{width:100%;min-height:64px;border:1.5px dashed #bbf7d0;background:#f0fdf4;color:var(--ok);border-radius:10px;font-weight:700}
+  .empty-cell:hover{background:var(--ok-bg)}
+  .empty-cell small{display:block;font-weight:500;color:#166534;margin-top:2px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;padding:16px}
+  .card{border:1px solid var(--line);border-radius:var(--radius);padding:16px;background:#fff}
+  .card h3{margin:0 0 6px;font-size:17px}
+  .card p{margin:4px 0;color:var(--muted);font-size:14px;line-height:1.45}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+  .chip{background:#f1f5f9;border-radius:999px;padding:4px 9px;font-size:12.5px;font-weight:600}
+  .status{font-size:12px;font-weight:800;padding:4px 9px;border-radius:999px;background:var(--warn-bg);color:var(--warn)}
+  .status.andamento{background:#dbeafe;color:#1d4ed8}.status.concluida{background:var(--ok-bg);color:var(--ok)}
+  .status.pausada{background:var(--danger-bg);color:var(--danger)}
+  .progress{height:8px;background:#e5e7eb;border-radius:999px;overflow:hidden;margin:10px 0 4px}
+  .progress i{display:block;height:100%;background:var(--brand)}
+  .card-actions{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+  .empty{padding:44px 20px;text-align:center;color:var(--muted)}
+  .empty h3{color:var(--text);margin:0 0 8px}
+  .notice{margin:0 0 16px;padding:13px 15px;border-radius:12px;background:#fff7ed;border:1px solid #fed7aa;color:#7c2d12;font-size:14px;line-height:1.5}
+  .notice.ok{background:#f0fdf4;border-color:#bbf7d0;color:#14532d}
+  .notice.err{background:#fef2f2;border-color:#fecaca;color:#7f1d1d}
+  dialog{border:none;border-radius:18px;padding:0;max-width:620px;width:calc(100% - 28px);box-shadow:0 24px 60px rgba(0,0,0,.25)}
+  dialog::backdrop{background:rgba(15,23,42,.55)}
+  .modal{padding:22px}
+  .modal h2{margin:0 0 4px}
+  .modal .sub{color:var(--muted);margin:0 0 18px;font-size:14px;line-height:1.5}
+  .form{display:grid;grid-template-columns:1fr 1fr;gap:13px}
+  .field{display:flex;flex-direction:column;gap:6px}
+  .field.full{grid-column:1/-1}
+  label{font-size:13px;font-weight:700}
+  .field input,.field select,.field textarea{border:1px solid var(--line);border-radius:10px;padding:10px 11px;background:#fff;width:100%}
+  .field textarea{min-height:74px;resize:vertical}
+  .hint{font-size:12.5px;color:var(--muted);line-height:1.45}
+  .modal-actions{display:flex;gap:9px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+  .check{display:flex;gap:9px;align-items:center;font-weight:600}
+  .check input{width:auto}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:13px;padding:12px 16px;border-top:1px solid var(--line)}
+  footer{max-width:1440px;margin:auto;padding:0 20px 28px;color:var(--muted);font-size:13px;line-height:1.6}
+  @media(max-width:640px){main{padding:14px}.form{grid-template-columns:1fr}.week-label{min-width:0;width:100%}.title p{display:none}}
+  @media print{.topbar,.tabs,.stats,.btn,.notice,footer{display:none!important}main{padding:0}.panel{box-shadow:none;border:none}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="logo" aria-hidden="true">🏗️</div>
+    <div class="title">
+      <h1>Controle de Obra</h1>
+      <p>Obras, equipe e agenda da semana em um só lugar</p>
+    </div>
+    <div class="spacer"></div>
+    <span class="badge" id="modeBadge"><span class="dot"></span><span>Modo local (teste)</span></span>
+    <button class="btn dark" id="settingsBtn" type="button">⚙️ Supabase</button>
+    <button class="btn dark hidden" id="logoutBtn" type="button" style="display:none">Sair</button>
+  </div>
+</header>
+
+<main>
+  <div id="notice"></div>
+
+  <nav class="tabs" aria-label="Seções">
+    <button class="tab active" data-view="semana" type="button">📅 Semana da equipe</button>
+    <button class="tab" data-view="obras" type="button">🏠 Obras</button>
+    <button class="tab" data-view="pessoas" type="button">👷 Pessoas</button>
+  </nav>
+
+  <section class="stats" id="stats"></section>
+
+  <section id="view-semana">
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Quem está onde, dia a dia</h2>
+          <p>Clique em um dia <strong>livre</strong> para encaixar a pessoa em uma obra. Clique em uma obra alocada para editar ou remover.</p>
+        </div>
+        <div class="spacer"></div>
+        <div class="week-nav">
+          <button class="btn" id="prevWeek" type="button">← Anterior</button>
+          <button class="btn" id="thisWeek" type="button">Esta semana</button>
+          <div class="week-label" id="weekLabel"></div>
+          <button class="btn" id="nextWeek" type="button">Próxima →</button>
+          <select id="daysMode" aria-label="Dias exibidos">
+            <option value="6" selected>Segunda a sábado</option>
+            <option value="5">Segunda a sexta</option>
+            <option value="7">Semana inteira</option>
+          </select>
+          <button class="btn" onclick="window.print()" type="button">🖨️ Imprimir</button>
+        </div>
+      </div>
+      <div class="board-wrap" id="boardWrap"></div>
+      <div class="legend">
+        <span>🟩 <strong>Livre</strong> = dia vazio, dá para encaixar um novo projeto</span>
+        <span>🟥 Borda vermelha = pessoa em duas obras no mesmo dia (conflito)</span>
+        <span>As datas da alocação podem ser menores que as datas da obra.</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-obras" style="display:none">
+    <div class="panel">
+      <div class="panel-head">
+        <div><h2>Obras</h2><p>Endereço, cliente, início, término, status e equipe alocada.</p></div>
+        <div class="spacer"></div>
+        <input type="search" id="searchObras" placeholder="Buscar obra, cliente ou endereço…">
+        <button class="btn primary" id="newObraBtn" type="button">+ Nova obra</button>
+      </div>
+      <div id="obrasList"></div>
+    </div>
+  </section>
+
+  <section id="view-pessoas" style="display:none">
+    <div class="panel">
+      <div class="panel-head">
+        <div><h2>Pessoas</h2><p>Quem trabalha com você, função, telefone e disponibilidade nesta semana.</p></div>
+        <div class="spacer"></div>
+        <input type="search" id="searchPessoas" placeholder="Buscar pessoa ou função…">
+        <button class="btn primary" id="newPessoaBtn" type="button">+ Nova pessoa</button>
+      </div>
+      <div id="pessoasList"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  Código-fonte pensado para ficar no <strong>GitHub</strong> e dados no <strong>Supabase</strong> (tabelas <code>pessoas</code>, <code>obras</code> e <code>alocacoes</code>).
+  Sem Supabase conectado, o app funciona em modo local neste navegador para você testar.
+  Nunca coloque a chave <code>service_role</code> no app — use apenas a chave pública <code>anon/publishable</code>, protegida por login e pelas regras RLS do arquivo <code>supabase/schema.sql</code>.
+</footer>
+
+<dialog id="modal"><div class="modal" id="modalContent"></div></dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+"use strict";
+const $ = (s, el=document) => el.querySelector(s);
+const $$ = (s, el=document) => [...el.querySelectorAll(s)];
+const COLORS = ["#b45309","#1d4ed8","#15803d","#7c3aed","#be185d","#0f766e","#a16207","#334155"];
+const STATUS = {planejada:"Planejada", andamento:"Em andamento", pausada:"Pausada", concluida:"Concluída"};
+
+let config = JSON.parse(localStorage.getItem("obra_supabase_config") || "null");
+let supabaseClient = null;
+let currentUser = null;
+let data = JSON.parse(localStorage.getItem("obra_data_v1") || '{"pessoas":[],"obras":[],"alocacoes":[]}');
+let weekStart = startOfWeek(new Date());
+let view = "semana";
+
+function uid(){ return crypto.randomUUID ? crypto.randomUUID() : "id-"+Date.now()+"-"+Math.random().toString(16).slice(2); }
+function esc(v){ return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function startOfWeek(d){ const x=new Date(d.getFullYear(),d.getMonth(),d.getDate()); const day=(x.getDay()+6)%7; x.setDate(x.getDate()-day); return x; }
+function addDays(d,n){ const x=new Date(d); x.setDate(x.getDate()+n); return x; }
+function iso(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+function parseDate(s){ if(!s) return null; const [y,m,d]=s.split("-").map(Number); return new Date(y,m-1,d); }
+function fmt(s){ const d=typeof s==="string"?parseDate(s):s; return d ? d.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric"}) : "—"; }
+function fmtShort(d){ return d.toLocaleDateString("pt-BR",{day:"2-digit",month:"short"}).replace(".",""); }
+function overlaps(aStart,aEnd,bStart,bEnd){ return aStart <= bEnd && bStart <= aEnd; }
+function saveLocal(){ localStorage.setItem("obra_data_v1", JSON.stringify(data)); }
+function notice(msg,type=""){ $("#notice").innerHTML = msg ? `<div class="notice ${type}">${msg}</div>` : ""; }
+function pessoa(id){ return data.pessoas.find(p=>p.id===id); }
+function obra(id){ return data.obras.find(o=>o.id===id); }
+function allocsOn(pessoaId, dayIso){
+  return data.alocacoes.filter(a=>a.pessoa_id===pessoaId && a.data_inicio<=dayIso && a.data_fim>=dayIso);
+}
+function visibleDays(){
+  const n = Number($("#daysMode").value || 6);
+  return Array.from({length:n},(_,i)=>addDays(weekStart,i));
+}
+
+async function init(){
+  bindEvents();
+  if(config?.url && config?.anonKey){
+    try{
+      supabaseClient = window.supabase.createClient(config.url, config.anonKey);
+      const {data:sessionData} = await supabaseClient.auth.getSession();
+      currentUser = sessionData.session?.user || null;
+      if(currentUser){ await loadFromSupabase(); }
+      else { notice("Supabase configurado. Faça login para carregar suas obras do banco de dados. <button class='btn small primary' onclick='openAuth()'>Entrar</button>"); }
+    }catch(e){
+      console.error(e);
+      notice("Não consegui conectar ao Supabase com a configuração salva. Confira a URL e a chave em ⚙️ Supabase. Enquanto isso, o modo local continua disponível.","err");
+      supabaseClient = null;
+    }
+  }
+  render();
+}
+
+function bindEvents(){
+  $$(".tab").forEach(t=>t.addEventListener("click",()=>{ view=t.dataset.view; render(); }));
+  $("#prevWeek").onclick=()=>{ weekStart=addDays(weekStart,-7); render(); };
+  $("#nextWeek").onclick=()=>{ weekStart=addDays(weekStart,7); render(); };
+  $("#thisWeek").onclick=()=>{ weekStart=startOfWeek(new Date()); render(); };
+  $("#daysMode").onchange=render;
+  $("#newObraBtn").onclick=()=>openObraForm();
+  $("#newPessoaBtn").onclick=()=>openPessoaForm();
+  $("#settingsBtn").onclick=openSettings;
+  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[]}; notice("Você saiu. Faça login para ver os dados do Supabase."); render(); };
+  $("#searchObras").oninput=renderObras;
+  $("#searchPessoas").oninput=renderPessoas;
+}
+
+function render(){
+  $$(".tab").forEach(t=>t.classList.toggle("active",t.dataset.view===view));
+  ["semana","obras","pessoas"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
+  const badge=$("#modeBadge");
+  if(supabaseClient && currentUser){
+    badge.innerHTML=`<span class="dot on"></span><span>Supabase conectado · ${esc(currentUser.email||"")}</span>`;
+    $("#logoutBtn").style.display="";
+  }else if(supabaseClient){
+    badge.innerHTML=`<span class="dot"></span><span>Supabase configurado · aguardando login</span>`;
+    $("#logoutBtn").style.display="none";
+  }else{
+    badge.innerHTML=`<span class="dot"></span><span>Modo local (teste neste navegador)</span>`;
+    $("#logoutBtn").style.display="none";
+  }
+  renderStats(); renderBoard(); renderObras(); renderPessoas();
+}
+
+function renderStats(){
+  const days=visibleDays();
+  const weekIsoStart=iso(days[0]), weekIsoEnd=iso(days[days.length-1]);
+  const activePeople=data.pessoas.filter(p=>p.ativo!==false);
+  let free=0, busyPeople=new Set(), conflicts=0;
+  activePeople.forEach(p=>days.forEach(d=>{
+    const list=allocsOn(p.id,iso(d));
+    if(list.length===0) free++;
+    if(list.length>0) busyPeople.add(p.id);
+    if(list.length>1) conflicts++;
+  }));
+  const obrasSemana=data.obras.filter(o=>overlaps(o.data_inicio,o.data_fim,weekIsoStart,weekIsoEnd) && o.status!=="concluida");
+  $("#stats").innerHTML=`
+    <div class="stat"><b>${obrasSemana.length}</b><span>obras ativas nesta semana</span></div>
+    <div class="stat"><b>${busyPeople.size}/${activePeople.length}</b><span>pessoas alocadas nesta semana</span></div>
+    <div class="stat"><b>${free}</b><span>dias livres para encaixar projetos</span></div>
+    <div class="stat"><b style="color:${conflicts?"var(--danger)":"inherit"}">${conflicts}</b><span>conflitos (2 obras no mesmo dia)</span></div>`;
+}
+
+function renderBoard(){
+  const days=visibleDays();
+  $("#weekLabel").textContent=`${fmtShort(days[0])} — ${fmtShort(days[days.length-1])} de ${days[days.length-1].getFullYear()}`;
+  const people=data.pessoas.filter(p=>p.ativo!==false).sort((a,b)=>a.nome.localeCompare(b.nome));
+  if(!people.length || !data.obras.length){
+    $("#boardWrap").innerHTML=`<div class="empty">
+      <h3>Comece cadastrando ${!people.length?"as pessoas":"uma obra"}</h3>
+      <p>Depois clique nos dias livres da semana para montar a agenda da equipe.</p>
+      <p>
+        <button class="btn primary" onclick="openPessoaForm()">+ Cadastrar pessoa</button>
+        <button class="btn" onclick="openObraForm()">+ Cadastrar obra</button>
+        <button class="btn ghost" onclick="loadExample()">Ver um exemplo</button>
+      </p></div>`;
+    return;
+  }
+  const todayIso=iso(new Date());
+  const head=days.map(d=>{
+    const name=d.toLocaleDateString("pt-BR",{weekday:"short"}).replace(".","");
+    return `<th class="${iso(d)===todayIso?"today":""}">${esc(name)}<br><span style="font-size:16px;color:var(--text)">${fmtShort(d)}</span>${iso(d)===todayIso?" · hoje":""}</th>`;
+  }).join("");
+  const rows=people.map(p=>{
+    const freeCount=days.filter(d=>allocsOn(p.id,iso(d)).length===0).length;
+    const cells=days.map(d=>{
+      const dayIso=iso(d), list=allocsOn(p.id,dayIso);
+      if(!list.length){
+        return `<td class="cell ${dayIso===todayIso?"today":""}">
+          <button class="empty-cell" onclick="openAllocForm(null,'${p.id}','${dayIso}')">Livre<small>clique para encaixar</small></button></td>`;
+      }
+      return `<td class="cell ${dayIso===todayIso?"today":""}">${list.map(a=>{
+        const o=obra(a.obra_id); if(!o) return "";
+        return `<div class="alloc ${list.length>1?"conflict":""}" style="background:${esc(o.cor||COLORS[0])}"
+          title="${esc(o.nome)} — ${esc(o.endereco||"")}" onclick="openAllocForm('${a.id}')">
+          <b>${esc(o.nome)}</b><span>📍 ${esc(o.endereco||o.cidade||"sem endereço")}</span>
+          <span>${fmt(a.data_inicio)} → ${fmt(a.data_fim)}</span></div>`;
+      }).join("")}</td>`;
+    }).join("");
+    return `<tr>
+      <td class="person"><div class="person-name">${esc(p.nome)}</div>
+        <div class="person-meta">${esc(p.funcao||"Equipe")}${p.telefone?" · "+esc(p.telefone):""}</div>
+        <span class="free-days ${freeCount?"":"none"}">${freeCount?freeCount+" dia(s) livre(s)":"semana cheia"}</span></td>
+      ${cells}</tr>`;
+  }).join("");
+  $("#boardWrap").innerHTML=`<table class="board"><thead><tr><th style="position:sticky;left:0;background:#f8fafc;z-index:3">Pessoa</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function obraProgress(o){
+  const start=parseDate(o.data_inicio), end=parseDate(o.data_fim), now=new Date();
+  if(!start||!end||end<=start) return o.status==="concluida"?100:0;
+  return Math.max(0,Math.min(100,Math.round((now-start)/(end-start)*100)));
+}
+function renderObras(){
+  const q=($("#searchObras").value||"").toLowerCase();
+  const list=data.obras
+    .filter(o=>!q || [o.nome,o.cliente,o.endereco,o.cidade].join(" ").toLowerCase().includes(q))
+    .sort((a,b)=>a.data_inicio.localeCompare(b.data_inicio));
+  $("#obrasList").innerHTML = list.length ? `<div class="grid">${list.map(o=>{
+    const team=[...new Set(data.alocacoes.filter(a=>a.obra_id===o.id).map(a=>pessoa(a.pessoa_id)?.nome).filter(Boolean))];
+    return `<article class="card">
+      <div style="display:flex;gap:10px;align-items:start;justify-content:space-between">
+        <h3>${esc(o.nome)}</h3><span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>
+      </div>
+      <p>👤 Cliente: <strong>${esc(o.cliente||"—")}</strong></p>
+      <p>📍 ${esc(o.endereco||"Endereço não informado")}${o.cidade?" · "+esc(o.cidade):""}</p>
+      <p>📅 ${fmt(o.data_inicio)} → ${fmt(o.data_fim)}</p>
+      ${o.observacoes?`<p>${esc(o.observacoes)}</p>`:""}
+      <div class="progress"><i style="width:${obraProgress(o)}%;background:${esc(o.cor||COLORS[0])}"></i></div>
+      <p style="font-size:12.5px">${obraProgress(o)}% do prazo decorrido</p>
+      <div class="chips">${team.length?team.map(n=>`<span class="chip">👷 ${esc(n)}</span>`).join(""):'<span class="chip">Ninguém alocado ainda</span>'}</div>
+      <div class="card-actions">
+        <button class="btn small" onclick="openObraForm('${o.id}')">Editar</button>
+        <button class="btn small" onclick="openAllocForm(null,null,null,'${o.id}')">Alocar pessoa</button>
+        <button class="btn small danger" onclick="deleteRecord('obras','${o.id}','esta obra e suas alocações')">Excluir</button>
+      </div></article>`;
+  }).join("")}</div>`
+  : `<div class="empty"><h3>Nenhuma obra cadastrada</h3><p>Cadastre a primeira obra com endereço e datas.</p><button class="btn primary" onclick="openObraForm()">+ Nova obra</button></div>`;
+}
+
+function renderPessoas(){
+  const q=($("#searchPessoas").value||"").toLowerCase();
+  const days=visibleDays();
+  const list=data.pessoas
+    .filter(p=>!q || [p.nome,p.funcao,p.telefone].join(" ").toLowerCase().includes(q))
+    .sort((a,b)=>a.nome.localeCompare(b.nome));
+  $("#pessoasList").innerHTML = list.length ? `<div class="grid">${list.map(p=>{
+    const free=days.filter(d=>allocsOn(p.id,iso(d)).length===0).length;
+    const obrasSemana=[...new Set(days.flatMap(d=>allocsOn(p.id,iso(d)).map(a=>obra(a.obra_id)?.nome)).filter(Boolean))];
+    return `<article class="card">
+      <h3>👷 ${esc(p.nome)} ${p.ativo===false?'<span class="status pausada">Inativo</span>':""}</h3>
+      <p>${esc(p.funcao||"Função não informada")}</p>
+      <p>📱 ${esc(p.telefone||"Telefone não informado")}</p>
+      ${p.observacoes?`<p>${esc(p.observacoes)}</p>`:""}
+      <div class="chips">
+        <span class="chip">${free} dia(s) livre(s) nesta semana</span>
+        ${obrasSemana.map(n=>`<span class="chip">🏠 ${esc(n)}</span>`).join("")}
+      </div>
+      <div class="card-actions">
+        <button class="btn small" onclick="openPessoaForm('${p.id}')">Editar</button>
+        <button class="btn small" onclick="openAllocForm(null,'${p.id}')">Alocar em obra</button>
+        <button class="btn small danger" onclick="deleteRecord('pessoas','${p.id}','esta pessoa e suas alocações')">Excluir</button>
+      </div></article>`;
+  }).join("")}</div>`
+  : `<div class="empty"><h3>Nenhuma pessoa cadastrada</h3><p>Cadastre quem trabalha nas obras.</p><button class="btn primary" onclick="openPessoaForm()">+ Nova pessoa</button></div>`;
+}
+
+/* ---------- Persistência: Supabase ou local ---------- */
+async function loadFromSupabase(){
+  const [p,o,a]=await Promise.all([
+    supabaseClient.from("pessoas").select("*").order("nome"),
+    supabaseClient.from("obras").select("*").order("data_inicio"),
+    supabaseClient.from("alocacoes").select("*").order("data_inicio")
+  ]);
+  const err=p.error||o.error||a.error;
+  if(err) throw err;
+  data={pessoas:p.data||[],obras:o.data||[],alocacoes:a.data||[]};
+}
+async function persist(table, record){
+  if(supabaseClient && !currentUser){
+    throw new Error("Faça login primeiro (botão Entrar no aviso no topo) para salvar no Supabase.");
+  }
+  if(supabaseClient && currentUser){
+    const payload={...record, owner_id:currentUser.id};
+    const exists=data[table].some(r=>r.id===record.id);
+    const query=exists
+      ? supabaseClient.from(table).update(payload).eq("id",record.id).select().single()
+      : supabaseClient.from(table).insert(payload).select().single();
+    const {data:saved,error}=await query;
+    if(error) throw error;
+    const i=data[table].findIndex(r=>r.id===saved.id);
+    if(i>=0) data[table][i]=saved; else data[table].push(saved);
+    return saved;
+  }
+  const i=data[table].findIndex(r=>r.id===record.id);
+  if(i>=0) data[table][i]=record; else data[table].push(record);
+  saveLocal(); return record;
+}
+async function removeRecord(table,id){
+  if(supabaseClient && currentUser){
+    const {error}=await supabaseClient.from(table).delete().eq("id",id);
+    if(error) throw error;
+  }
+  data[table]=data[table].filter(r=>r.id!==id);
+  if(table!=="alocacoes"){
+    const key=table==="pessoas"?"pessoa_id":"obra_id";
+    data.alocacoes=data.alocacoes.filter(a=>a[key]!==id);
+  }
+  if(!supabaseClient || !currentUser) saveLocal();
+}
+async function deleteRecord(table,id,label){
+  if(supabaseClient && !currentUser){ alert("Faça login primeiro para alterar os dados do Supabase."); return; }
+  if(!confirm(`Excluir ${label}? Essa ação não pode ser desfeita.`)) return;
+  try{ await removeRecord(table,id); notice("Registro excluído.","ok"); render(); }
+  catch(e){ console.error(e); notice("Não consegui excluir: "+esc(e.message||e),"err"); }
+}
+
+/* ---------- Formulários ---------- */
+function openModal(html){ $("#modalContent").innerHTML=html; $("#modal").showModal(); }
+function closeModal(){ $("#modal").close(); }
+function field(label,name,value="",type="text",extra=""){
+  return `<div class="field"><label for="f_${name}">${label}</label>
+    <input id="f_${name}" name="${name}" type="${type}" value="${esc(value)}" ${extra}></div>`;
+}
+function formData(form){ return Object.fromEntries(new FormData(form).entries()); }
+
+function openPessoaForm(id=null){
+  const p=id?pessoa(id):{nome:"",funcao:"",telefone:"",observacoes:"",ativo:true};
+  openModal(`<h2>${id?"Editar pessoa":"Nova pessoa"}</h2><p class="sub">Quem vai trabalhar nas obras.</p>
+  <form id="pessoaForm"><div class="form">
+    ${field("Nome *","nome",p.nome,"text","required")}
+    ${field("Função","funcao",p.funcao,"text",'placeholder="Pedreiro, ajudante, pintor…"')}
+    ${field("Telefone / WhatsApp","telefone",p.telefone,"tel")}
+    <div class="field"><label class="check"><input type="checkbox" name="ativo" ${p.ativo!==false?"checked":""}> Pessoa ativa</label>
+      <span class="hint">Desmarque para tirar da agenda sem excluir o histórico.</span></div>
+    <div class="field full"><label for="f_observacoes">Observações</label>
+      <textarea id="f_observacoes" name="observacoes">${esc(p.observacoes||"")}</textarea></div>
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">Salvar pessoa</button></div></form>`);
+  $("#pessoaForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    try{
+      await persist("pessoas",{id:id||uid(),nome:v.nome.trim(),funcao:v.funcao.trim(),telefone:v.telefone.trim(),
+        observacoes:v.observacoes.trim(),ativo:!!v.ativo});
+      closeModal(); notice("Pessoa salva.","ok"); render();
+    }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
+  };
+}
+
+function openObraForm(id=null){
+  const today=iso(new Date());
+  const o=id?obra(id):{nome:"",cliente:"",endereco:"",cidade:"",data_inicio:today,data_fim:iso(addDays(new Date(),14)),
+    status:"planejada",cor:COLORS[data.obras.length%COLORS.length],observacoes:""};
+  openModal(`<h2>${id?"Editar obra":"Nova obra"}</h2><p class="sub">Onde é a obra, para quem, quando começa e quando termina.</p>
+  <form id="obraForm"><div class="form">
+    ${field("Nome da obra *","nome",o.nome,"text",'required placeholder="Reforma cozinha — Casa Silva"')}
+    ${field("Cliente","cliente",o.cliente)}
+    <div class="field full"><label for="f_endereco">Endereço *</label>
+      <input id="f_endereco" name="endereco" required value="${esc(o.endereco||"")}" placeholder="Rua, número, bairro"></div>
+    ${field("Cidade","cidade",o.cidade)}
+    <div class="field"><label for="f_status">Status</label><select id="f_status" name="status">
+      ${Object.entries(STATUS).map(([k,v])=>`<option value="${k}" ${o.status===k?"selected":""}>${v}</option>`).join("")}
+    </select></div>
+    ${field("Data de início *","data_inicio",o.data_inicio,"date","required")}
+    ${field("Data de término *","data_fim",o.data_fim,"date","required")}
+    <div class="field"><label for="f_cor">Cor na agenda</label>
+      <input id="f_cor" name="cor" type="color" value="${esc(o.cor||COLORS[0])}" style="height:44px;padding:4px"></div>
+    <div class="field full"><label for="f_observacoes">Observações</label>
+      <textarea id="f_observacoes" name="observacoes" placeholder="Escopo, materiais, observações do cliente…">${esc(o.observacoes||"")}</textarea></div>
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">Salvar obra</button></div></form>`);
+  $("#obraForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    if(v.data_fim<v.data_inicio){ alert("A data de término não pode ser antes do início."); return; }
+    try{
+      await persist("obras",{id:id||uid(),nome:v.nome.trim(),cliente:v.cliente.trim(),endereco:v.endereco.trim(),
+        cidade:v.cidade.trim(),data_inicio:v.data_inicio,data_fim:v.data_fim,status:v.status,cor:v.cor,
+        observacoes:v.observacoes.trim()});
+      closeModal(); notice("Obra salva.","ok"); render();
+    }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
+  };
+}
+
+function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
+  if(!data.pessoas.length){ alert("Cadastre uma pessoa primeiro."); openPessoaForm(); return; }
+  if(!data.obras.length){ alert("Cadastre uma obra primeiro."); openObraForm(); return; }
+  const a=id?data.alocacoes.find(x=>x.id===id):null;
+  const start=a?.data_inicio||dayIso||iso(new Date());
+  const end=a?.data_fim||dayIso||start;
+  const selPessoa=a?.pessoa_id||pessoaId||data.pessoas[0].id;
+  const selObra=a?.obra_id||obraId||data.obras[0].id;
+  openModal(`<h2>${id?"Editar alocação":"Alocar pessoa em uma obra"}</h2>
+  <p class="sub">Escolha quem vai, para qual obra e em quais dias. Se a pessoa já estiver em outra obra nesses dias, o app avisa o conflito.</p>
+  <form id="allocForm"><div class="form">
+    <div class="field"><label for="f_pessoa_id">Pessoa *</label><select id="f_pessoa_id" name="pessoa_id" required>
+      ${data.pessoas.filter(p=>p.ativo!==false).map(p=>`<option value="${p.id}" ${p.id===selPessoa?"selected":""}>${esc(p.nome)}${p.funcao?" — "+esc(p.funcao):""}</option>`).join("")}
+    </select></div>
+    <div class="field"><label for="f_obra_id">Obra *</label><select id="f_obra_id" name="obra_id" required>
+      ${data.obras.map(o=>`<option value="${o.id}" ${o.id===selObra?"selected":""}>${esc(o.nome)} (${fmt(o.data_inicio)} → ${fmt(o.data_fim)})</option>`).join("")}
+    </select></div>
+    ${field("Primeiro dia *","data_inicio",start,"date","required")}
+    ${field("Último dia *","data_fim",end,"date","required")}
+    <div class="field full"><label for="f_observacoes">Observações</label>
+      <textarea id="f_observacoes" name="observacoes" placeholder="Tarefa da pessoa nesses dias…">${esc(a?.observacoes||"")}</textarea></div>
+  </div>
+  <div id="allocWarning" class="hint" style="margin-top:12px"></div>
+  <div class="modal-actions">
+    ${id?`<button class="btn danger" type="button" onclick="deleteRecord('alocacoes','${id}','esta alocação').then(closeModal)">Remover alocação</button>`:""}
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">Salvar alocação</button></div></form>`);
+  const form=$("#allocForm");
+  const check=()=>{
+    const v=formData(form);
+    const clash=data.alocacoes.filter(x=>x.id!==id && x.pessoa_id===v.pessoa_id &&
+      overlaps(x.data_inicio,x.data_fim,v.data_inicio,v.data_fim));
+    $("#allocWarning").innerHTML=clash.length
+      ? `⚠️ <strong>Conflito:</strong> ${esc(pessoa(v.pessoa_id)?.nome||"")} já está em ${clash.map(x=>esc(obra(x.obra_id)?.nome||"outra obra")).join(", ")} nesse período. Você pode salvar mesmo assim, mas a agenda vai marcar em vermelho.`
+      : "✅ Sem conflito nesse período.";
+  };
+  form.oninput=check; check();
+  form.onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    if(v.data_fim<v.data_inicio){ alert("O último dia não pode ser antes do primeiro."); return; }
+    try{
+      await persist("alocacoes",{id:id||uid(),pessoa_id:v.pessoa_id,obra_id:v.obra_id,
+        data_inicio:v.data_inicio,data_fim:v.data_fim,observacoes:v.observacoes.trim()});
+      closeModal(); notice("Alocação salva na agenda.","ok"); render();
+    }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
+  };
+}
+
+/* ---------- Supabase: configuração e login ---------- */
+function openSettings(){
+  openModal(`<h2>Conectar ao Supabase</h2>
+  <p class="sub">1) Crie um projeto em <strong>supabase.com</strong>.<br>
+  2) No SQL Editor, execute o arquivo <code>supabase/schema.sql</code> deste projeto.<br>
+  3) Em <em>Project Settings → API</em>, copie a <strong>Project URL</strong> e a chave pública <strong>anon / publishable</strong> e cole abaixo.<br>
+  Nunca use a chave <code>service_role</code> aqui.</p>
+  <form id="settingsForm"><div class="form">
+    <div class="field full"><label for="f_url">Project URL</label>
+      <input id="f_url" name="url" type="url" required placeholder="https://SEU-PROJETO.supabase.co" value="${esc(config?.url||"")}"></div>
+    <div class="field full"><label for="f_anonKey">Chave anon / publishable</label>
+      <textarea id="f_anonKey" name="anonKey" required placeholder="eyJ… ou sb_publishable_…">${esc(config?.anonKey||"")}</textarea>
+      <span class="hint">Ela fica salva só neste navegador. Os dados ficam protegidos pelo seu login e pelas regras RLS.</span></div>
+  </div><div class="modal-actions">
+    ${config?`<button class="btn danger" type="button" onclick="disconnectSupabase()">Desconectar e voltar ao modo local</button>`:""}
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">Salvar e conectar</button></div></form>`);
+  $("#settingsForm").onsubmit=e=>{
+    e.preventDefault(); const v=formData(e.target);
+    localStorage.setItem("obra_supabase_config",JSON.stringify({url:v.url.trim().replace(/\/$/,""),anonKey:v.anonKey.trim()}));
+    location.reload();
+  };
+}
+function disconnectSupabase(){
+  if(!confirm("Desconectar o Supabase neste navegador? Os dados no banco não serão apagados.")) return;
+  localStorage.removeItem("obra_supabase_config"); location.reload();
+}
+function openAuth(){
+  openModal(`<h2>Entrar</h2><p class="sub">Use o e-mail e a senha da sua conta neste app (Supabase Auth). Se ainda não tem conta, clique em “Criar conta”.</p>
+  <form id="authForm"><div class="form">
+    ${field("E-mail","email","","email","required autocomplete='email'")}
+    ${field("Senha","password","","password","required autocomplete='current-password' minlength='6'")}
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn" type="button" id="signupBtn">Criar conta</button>
+    <button class="btn primary" type="submit">Entrar</button></div></form>`);
+  const run=async(mode)=>{
+    const v=formData($("#authForm"));
+    try{
+      const fn=mode==="signup" ? supabaseClient.auth.signUp.bind(supabaseClient.auth)
+                               : supabaseClient.auth.signInWithPassword.bind(supabaseClient.auth);
+      const {data:res,error}=await fn({email:v.email.trim(),password:v.password});
+      if(error) throw error;
+      if(mode==="signup" && !res.session){
+        alert("Conta criada. Se o Supabase pedir confirmação, abra o e-mail de confirmação e depois entre aqui.");
+        return;
+      }
+      currentUser=res.user;
+      await loadFromSupabase();
+      closeModal(); notice("Conectado ao Supabase. Suas obras agora vêm do banco de dados.","ok"); render();
+    }catch(err){ alert("Não consegui entrar: "+(err.message||err)); }
+  };
+  $("#authForm").onsubmit=e=>{ e.preventDefault(); run("signin"); };
+  $("#signupBtn").onclick=()=>run("signup");
+}
+
+/* ---------- Exemplo para testar ---------- */
+async function loadExample(){
+  if(data.pessoas.length && !confirm("Isso adiciona dados de exemplo aos dados atuais. Continuar?")) return;
+  const mon=startOfWeek(new Date());
+  const p1={id:uid(),nome:"Carlos (exemplo)",funcao:"Pedreiro",telefone:"",observacoes:"",ativo:true};
+  const p2={id:uid(),nome:"João (exemplo)",funcao:"Ajudante",telefone:"",observacoes:"",ativo:true};
+  const p3={id:uid(),nome:"Maria (exemplo)",funcao:"Pintora",telefone:"",observacoes:"",ativo:true};
+  const o1={id:uid(),nome:"Reforma da cozinha (exemplo)",cliente:"Família Silva",endereco:"Rua das Flores, 123 — Centro",cidade:"",
+    data_inicio:iso(mon),data_fim:iso(addDays(mon,18)),status:"andamento",cor:COLORS[0],observacoes:""};
+  const o2={id:uid(),nome:"Pintura da fachada (exemplo)",cliente:"Condomínio Vista Alegre",endereco:"Av. Central, 900",cidade:"",
+    data_inicio:iso(addDays(mon,2)),data_fim:iso(addDays(mon,9)),status:"planejada",cor:COLORS[1],observacoes:""};
+  try{
+    for(const p of [p1,p2,p3]) await persist("pessoas",p);
+    for(const o of [o1,o2]) await persist("obras",o);
+    await persist("alocacoes",{id:uid(),pessoa_id:p1.id,obra_id:o1.id,data_inicio:iso(mon),data_fim:iso(addDays(mon,4)),observacoes:""});
+    await persist("alocacoes",{id:uid(),pessoa_id:p2.id,obra_id:o1.id,data_inicio:iso(mon),data_fim:iso(addDays(mon,2)),observacoes:""});
+    await persist("alocacoes",{id:uid(),pessoa_id:p3.id,obra_id:o2.id,data_inicio:iso(addDays(mon,2)),data_fim:iso(addDays(mon,5)),observacoes:""});
+    notice("Exemplo carregado. Repare nos dias livres do João e da Maria — clique neles para encaixar outra obra. Depois é só excluir os exemplos.","ok");
+    render();
+  }catch(e){ alert("Erro ao carregar exemplo: "+(e.message||e)); }
+}
+
+init();
+</script>
+</body>
+</html>

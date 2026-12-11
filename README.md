@@ -1,0 +1,87 @@
+# Controle de Obra
+
+Aplicativo web para gerenciar obras e a semana da equipe:
+
+- **Obras**: nome, cliente, endereço, cidade, data de início, data de término, status e cor na agenda.
+- **Pessoas**: nome, função, telefone/WhatsApp, observações e ativo/inativo.
+- **Semana da equipe**: quadro com cada pessoa × cada dia (segunda a sábado, segunda a sexta ou semana inteira).
+  - Dia **livre** aparece em verde — clique nele para encaixar a pessoa em uma obra/projeto novo.
+  - Se a pessoa ficar em duas obras no mesmo dia, o app marca o **conflito** em vermelho.
+  - Contadores no topo: obras da semana, pessoas alocadas, dias livres e conflitos.
+  - Botão de imprimir a agenda da semana.
+
+**Código-fonte no GitHub. Banco de dados no Supabase.** Sem Supabase conectado, o app roda em modo local (dados só neste navegador) para testar.
+
+## Estrutura
+
+```text
+controle-de-obra/
+├── index.html          # o aplicativo inteiro (HTML + CSS + JavaScript)
+├── supabase/
+│   └── schema.sql      # tabelas pessoas, obras e alocacoes + segurança (RLS)
+└── README.md
+```
+
+Não há etapa de build: é um site estático, fácil de publicar no GitHub Pages, Netlify ou Vercel.
+
+## 1. Criar o banco no Supabase
+
+1. Crie um projeto gratuito em [supabase.com](https://supabase.com).
+2. Abra **SQL Editor**, cole o conteúdo de `supabase/schema.sql` e clique em **Run**.
+   Isso cria as tabelas `pessoas`, `obras` e `alocacoes`, com regras de segurança (RLS):
+   cada usuário só acessa os próprios dados.
+3. Em **Authentication → Providers**, deixe o login por **Email** ativado.
+4. Em **Project Settings → API**, copie:
+   - **Project URL** (ex.: `https://seu-projeto.supabase.co`)
+   - a chave pública **anon / publishable**
+
+> Nunca coloque a chave `service_role` no aplicativo nem no GitHub. Ela ignora a segurança.
+> A chave anon/publishable é pública por design e fica protegida pelo login + RLS.
+
+## 2. Conectar o app ao Supabase
+
+1. Abra o `index.html` (local ou já publicado).
+2. Clique em **⚙️ Supabase**, cole a Project URL e a chave anon/publishable e salve.
+3. Clique em **Entrar → Criar conta**, crie seu usuário e entre.
+4. A partir daí, pessoas, obras e alocações são salvas no Supabase e aparecem em qualquer aparelho onde você fizer login e repetir a configuração.
+
+## 3. Salvar o código no GitHub
+
+Crie um repositório chamado `controle-de-obra` no seu GitHub e envie esta pasta:
+
+```bash
+cd controle-de-obra
+git init
+git add .
+git commit -m "Controle de obra: obras, pessoas e agenda semanal"
+git branch -M main
+git remote add origin https://github.com/SEU-USUARIO/controle-de-obra.git
+git push -u origin main
+```
+
+## 4. Publicar (opcional, grátis)
+
+- **GitHub Pages**: no repositório, **Settings → Pages → Deploy from a branch → main / (root)**.
+  O app abre em `https://SEU-USUARIO.github.io/controle-de-obra/`.
+- Ou arraste a pasta para o Netlify/Vercel.
+
+Depois de publicar, abra o endereço, conecte o Supabase (passo 2) e faça login.
+
+## Modelo de dados
+
+| Tabela | Campos principais |
+| --- | --- |
+| `pessoas` | nome, funcao, telefone, observacoes, ativo |
+| `obras` | nome, cliente, endereco, cidade, data_inicio, data_fim, status, cor, observacoes |
+| `alocacoes` | pessoa_id, obra_id, data_inicio, data_fim, observacoes |
+
+A agenda da semana é montada a partir de `alocacoes`: para cada pessoa e cada dia,
+se não houver alocação cobrindo aquele dia, o dia está **livre** para um novo projeto.
+Uma alocação pode ser mais curta que a obra (ex.: a pessoa só vai de quarta a sexta).
+
+## Ideias para evoluir depois
+
+- Custos e pagamentos por obra/pessoa (diárias).
+- Fotos e documentos da obra (Supabase Storage).
+- Compartilhar a agenda da semana com a equipe (link somente leitura).
+- Avisos de obra terminando e de dias livres na próxima semana.
