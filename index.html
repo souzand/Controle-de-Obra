@@ -203,7 +203,16 @@ const $$ = (s, el=document) => [...el.querySelectorAll(s)];
 const COLORS = ["#b45309","#1d4ed8","#15803d","#7c3aed","#be185d","#0f766e","#a16207","#334155"];
 const STATUS = {planejada:"Planejada", andamento:"Em andamento", pausada:"Pausada", concluida:"Concluída"};
 
-let config = JSON.parse(localStorage.getItem("obra_supabase_config") || "null");
+// Projeto Supabase do Anderson (chave publishable é pública por design;
+// os dados ficam protegidos pelo login + regras RLS). Para usar outro
+// projeto, troque em ⚙️ Supabase dentro do app.
+const DEFAULT_SUPABASE_CONFIG = {
+  url: "https://qedvpccibhslbqpthyra.supabase.co",
+  anonKey: "sb_publishable_6Z7W1nApFq5ZpWuq6SImJA_xucwMNvX"
+};
+let config = localStorage.getItem("obra_supabase_disabled") === "1"
+  ? null
+  : (JSON.parse(localStorage.getItem("obra_supabase_config") || "null") || DEFAULT_SUPABASE_CONFIG);
 let supabaseClient = null;
 let currentUser = null;
 let data = JSON.parse(localStorage.getItem("obra_data_v1") || '{"pessoas":[],"obras":[],"alocacoes":[]}');
@@ -588,13 +597,15 @@ function openSettings(){
     <button class="btn primary" type="submit">Salvar e conectar</button></div></form>`);
   $("#settingsForm").onsubmit=e=>{
     e.preventDefault(); const v=formData(e.target);
+    localStorage.removeItem("obra_supabase_disabled");
     localStorage.setItem("obra_supabase_config",JSON.stringify({url:v.url.trim().replace(/\/$/,""),anonKey:v.anonKey.trim()}));
     location.reload();
   };
 }
 function disconnectSupabase(){
   if(!confirm("Desconectar o Supabase neste navegador? Os dados no banco não serão apagados.")) return;
-  localStorage.removeItem("obra_supabase_config"); location.reload();
+  localStorage.removeItem("obra_supabase_config");
+  localStorage.setItem("obra_supabase_disabled","1"); location.reload();
 }
 function openAuth(){
   openModal(`<h2>Entrar</h2><p class="sub">Use o e-mail e a senha da sua conta neste app (Supabase Auth). Se ainda não tem conta, clique em “Criar conta”.</p>

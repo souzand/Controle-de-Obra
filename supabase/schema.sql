@@ -58,6 +58,14 @@ create index if not exists alocacoes_owner_datas_idx on public.alocacoes (owner_
 create index if not exists alocacoes_pessoa_idx on public.alocacoes (pessoa_id, data_inicio, data_fim);
 create index if not exists alocacoes_obra_idx on public.alocacoes (obra_id);
 
+-- Permissões da API: só usuários logados (authenticated) acessam as tabelas.
+-- Sem estes GRANTs o PostgREST devolve "permission denied", mesmo com RLS.
+-- Nada é liberado para anon (visitante sem login).
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.pessoas to authenticated;
+grant select, insert, update, delete on public.obras to authenticated;
+grant select, insert, update, delete on public.alocacoes to authenticated;
+
 -- Segurança (RLS): cada usuário só enxerga e altera os próprios dados.
 -- É isso que permite usar a chave pública anon/publishable no app.
 alter table public.pessoas enable row level security;

@@ -40,10 +40,14 @@ Não há etapa de build: é um site estático, fácil de publicar no GitHub Page
 
 ## 2. Conectar o app ao Supabase
 
-1. Abra o `index.html` (local ou já publicado).
-2. Clique em **⚙️ Supabase**, cole a Project URL e a chave anon/publishable e salve.
-3. Clique em **Entrar → Criar conta**, crie seu usuário e entre.
-4. A partir daí, pessoas, obras e alocações são salvas no Supabase e aparecem em qualquer aparelho onde você fizer login e repetir a configuração.
+O app já vem configurado para o projeto Supabase do Anderson
+(`https://qedvpccibhslbqpthyra.supabase.co`, chave publishable pública).
+É só abrir o app, clicar em **Entrar → Criar conta**, criar seu usuário e entrar.
+Pessoas, obras e alocações passam a ser salvas no Supabase e aparecem em
+qualquer aparelho onde você fizer login.
+
+Para usar outro projeto Supabase: clique em **⚙️ Supabase** no app, cole a
+Project URL e a chave anon/publishable do outro projeto e salve.
 
 ## 3. Salvar o código no GitHub
 
