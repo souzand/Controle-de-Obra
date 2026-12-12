@@ -115,8 +115,7 @@
       <p>Obras, equipe e agenda da semana em um só lugar</p>
     </div>
     <div class="spacer"></div>
-    <span class="badge" id="modeBadge"><span class="dot"></span><span>Modo local (teste)</span></span>
-    <button class="btn dark" id="settingsBtn" type="button">⚙️ Supabase</button>
+    <span class="badge" id="modeBadge"><span class="dot"></span><span>Conectando…</span></span>
     <button class="btn dark hidden" id="logoutBtn" type="button" style="display:none">Sair</button>
   </div>
 </header>
@@ -213,9 +212,7 @@
 </main>
 
 <footer>
-  Código-fonte pensado para ficar no <strong>GitHub</strong> e dados no <strong>Supabase</strong> (tabelas <code>pessoas</code>, <code>obras</code>, <code>alocacoes</code>, <code>equipe_membros</code> e <code>historico_alteracoes</code>).
-  Sem Supabase conectado, o app funciona em modo local neste navegador para você testar.
-  Nunca coloque a chave <code>service_role</code> no app — use apenas a chave pública <code>anon/publishable</code>, protegida por login e pelas regras RLS do arquivo <code>supabase/schema.sql</code>.
+  Os dados ficam salvos no banco de dados, protegidos pelo login de cada pessoa da equipe.
 </footer>
 
 <dialog id="modal"><div class="modal" id="modalContent"></div></dialog>
@@ -228,16 +225,18 @@ const $$ = (s, el=document) => [...el.querySelectorAll(s)];
 const COLORS = ["#b45309","#1d4ed8","#15803d","#7c3aed","#be185d","#0f766e","#a16207","#334155"];
 const STATUS = {planejada:"Planejada", andamento:"Em andamento", pausada:"Pausada", concluida:"Concluída"};
 
-// Projeto Supabase do Anderson (chave publishable é pública por design;
-// os dados ficam protegidos pelo login + regras RLS). Para usar outro
-// projeto, troque em ⚙️ Supabase dentro do app.
+// Banco de dados do Anderson (chave publishable é pública por design;
+// os dados ficam protegidos pelo login + regras RLS). A conexão é fixa
+// no código: não há botão de configuração no app, para ninguém
+// desconectar ou trocar de banco por descuido.
 const DEFAULT_SUPABASE_CONFIG = {
   url: "https://qedvpccibhslbqpthyra.supabase.co",
   anonKey: "sb_publishable_6Z7W1nApFq5ZpWuq6SImJA_xucwMNvX"
 };
-let config = localStorage.getItem("obra_supabase_disabled") === "1"
-  ? null
-  : (JSON.parse(localStorage.getItem("obra_supabase_config") || "null") || DEFAULT_SUPABASE_CONFIG);
+// Limpa restos de versões antigas que permitiam desconectar/trocar o banco.
+localStorage.removeItem("obra_supabase_disabled");
+localStorage.removeItem("obra_supabase_config");
+const config = DEFAULT_SUPABASE_CONFIG;
 let supabaseClient = null;
 let currentUser = null;
 let data = JSON.parse(localStorage.getItem("obra_data_v1") || '{"pessoas":[],"obras":[],"alocacoes":[]}');
@@ -277,10 +276,10 @@ async function init(){
       const {data:sessionData} = await supabaseClient.auth.getSession();
       currentUser = sessionData.session?.user || null;
       if(currentUser){ await loadFromSupabase(); }
-      else { notice("Supabase configurado. Faça login para carregar suas obras do banco de dados. <button class='btn small primary' onclick='openAuth()'>Entrar</button>"); }
+      else { notice("Faça login para carregar suas obras do banco de dados. <button class='btn small primary' onclick='openAuth()'>Entrar</button>"); }
     }catch(e){
       console.error(e);
-      notice("Não consegui conectar ao Supabase com a configuração salva. Confira a URL e a chave em ⚙️ Supabase. Enquanto isso, o modo local continua disponível.","err");
+      notice("Não consegui conectar ao banco de dados. Confira sua internet e recarregue a página.","err");
       supabaseClient = null;
     }
   }
@@ -295,8 +294,7 @@ function bindEvents(){
   $("#daysMode").onchange=render;
   $("#newObraBtn").onclick=()=>openObraForm();
   $("#newPessoaBtn").onclick=()=>openPessoaForm();
-  $("#settingsBtn").onclick=openSettings;
-  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[]}; members=[]; historico=[]; workspaceOwnerId=null; myRole="dono"; notice("Você saiu. Faça login para ver os dados do Supabase."); render(); };
+  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[]}; members=[]; historico=[]; workspaceOwnerId=null; myRole="dono"; notice("Você saiu. Faça login para ver os dados."); render(); };
   $("#inviteBtn").onclick=openInviteForm;
   $("#refreshHistoricoBtn").onclick=async()=>{ await loadHistorico(); renderHistorico(); };
   $("#searchObras").oninput=renderObras;
@@ -308,13 +306,13 @@ function render(){
   ["semana","obras","pessoas","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
   const badge=$("#modeBadge");
   if(supabaseClient && currentUser){
-    badge.innerHTML=`<span class="dot on"></span><span>Supabase conectado · ${esc(currentUser.email||"")} · ${esc(myRole)}</span>`;
+    badge.innerHTML=`<span class="dot on"></span><span>Conectado · ${esc(currentUser.email||"")} · ${esc(myRole)}</span>`;
     $("#logoutBtn").style.display="";
   }else if(supabaseClient){
-    badge.innerHTML=`<span class="dot"></span><span>Supabase configurado · aguardando login</span>`;
+    badge.innerHTML=`<span class="dot"></span><span>Aguardando login</span>`;
     $("#logoutBtn").style.display="none";
   }else{
-    badge.innerHTML=`<span class="dot"></span><span>Modo local (teste neste navegador)</span>`;
+    badge.innerHTML=`<span class="dot"></span><span>Sem conexão com o banco de dados</span>`;
     $("#logoutBtn").style.display="none";
   }
   renderStats(); renderBoard(); renderObras(); renderPessoas(); renderEquipe(); renderHistorico();
@@ -718,35 +716,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
   };
 }
 
-/* ---------- Supabase: configuração e login ---------- */
-function openSettings(){
-  openModal(`<h2>Conectar ao Supabase</h2>
-  <p class="sub">1) Crie um projeto em <strong>supabase.com</strong>.<br>
-  2) No SQL Editor, execute o arquivo <code>supabase/schema.sql</code> deste projeto.<br>
-  3) Em <em>Project Settings → API</em>, copie a <strong>Project URL</strong> e a chave pública <strong>anon / publishable</strong> e cole abaixo.<br>
-  Nunca use a chave <code>service_role</code> aqui.</p>
-  <form id="settingsForm"><div class="form">
-    <div class="field full"><label for="f_url">Project URL</label>
-      <input id="f_url" name="url" type="url" required placeholder="https://SEU-PROJETO.supabase.co" value="${esc(config?.url||"")}"></div>
-    <div class="field full"><label for="f_anonKey">Chave anon / publishable</label>
-      <textarea id="f_anonKey" name="anonKey" required placeholder="eyJ… ou sb_publishable_…">${esc(config?.anonKey||"")}</textarea>
-      <span class="hint">Ela fica salva só neste navegador. Os dados ficam protegidos pelo seu login e pelas regras RLS.</span></div>
-  </div><div class="modal-actions">
-    ${config?`<button class="btn danger" type="button" onclick="disconnectSupabase()">Desconectar e voltar ao modo local</button>`:""}
-    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
-    <button class="btn primary" type="submit">Salvar e conectar</button></div></form>`);
-  $("#settingsForm").onsubmit=e=>{
-    e.preventDefault(); const v=formData(e.target);
-    localStorage.removeItem("obra_supabase_disabled");
-    localStorage.setItem("obra_supabase_config",JSON.stringify({url:v.url.trim().replace(/\/$/,""),anonKey:v.anonKey.trim()}));
-    location.reload();
-  };
-}
-function disconnectSupabase(){
-  if(!confirm("Desconectar o Supabase neste navegador? Os dados no banco não serão apagados.")) return;
-  localStorage.removeItem("obra_supabase_config");
-  localStorage.setItem("obra_supabase_disabled","1"); location.reload();
-}
+/* ---------- Login ---------- */
 function openAuth(){
   openModal(`<h2>Entrar</h2><p class="sub">Use o e-mail e a senha da sua conta neste app (Supabase Auth). Se ainda não tem conta, clique em “Criar conta”.</p>
   <form id="authForm"><div class="form">

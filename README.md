@@ -51,8 +51,9 @@ O app já vem configurado para o projeto Supabase do Anderson
 Pessoas, obras e alocações passam a ser salvas no Supabase e aparecem em
 qualquer aparelho onde você fizer login.
 
-Para usar outro projeto Supabase: clique em **⚙️ Supabase** no app, cole a
-Project URL e a chave anon/publishable do outro projeto e salve.
+A conexão com o banco é fixa no código (sem botão de configuração no app),
+para ninguém desconectar ou trocar de banco por descuido. Para usar outro
+projeto Supabase, altere `DEFAULT_SUPABASE_CONFIG` no `index.html`.
 
 ## 3. Salvar o código no GitHub
 
