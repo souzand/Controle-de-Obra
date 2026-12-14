@@ -68,6 +68,10 @@
   .empty-cell{width:100%;min-height:64px;border:1.5px dashed #bbf7d0;background:#f0fdf4;color:var(--ok);border-radius:10px;font-weight:700}
   .empty-cell:hover{background:var(--ok-bg)}
   .empty-cell small{display:block;font-weight:500;color:#166534;margin-top:2px}
+  .blocked{border-radius:10px;padding:8px 9px;margin-bottom:6px;background:repeating-linear-gradient(45deg,#334155,#334155 10px,#3f4c63 10px,#3f4c63 20px);color:#fff;cursor:pointer}
+  .blocked b{display:block;font-size:13.5px}
+  .blocked span{display:block;font-size:12px;opacity:.95;margin-top:2px;line-height:1.3}
+  .day-block{display:block;margin-top:5px;background:#334155;color:#fff;border-radius:7px;padding:3px 7px;font-size:11.5px;font-weight:700;line-height:1.35}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;padding:16px}
   .card{border:1px solid var(--line);border-radius:var(--radius);padding:16px;background:#fff}
   .card h3{margin:0 0 6px;font-size:17px}
@@ -151,13 +155,16 @@
             <option value="5">Segunda a sexta</option>
             <option value="7">Semana inteira</option>
           </select>
+          <button class="btn" id="blockDayBtn" type="button">🚫 Bloquear dia</button>
+          <button class="btn" id="exportExcelBtn" type="button">📊 Exportar Excel</button>
           <button class="btn" onclick="window.print()" type="button">🖨️ Imprimir</button>
         </div>
       </div>
       <div class="board-wrap" id="boardWrap"></div>
       <div class="legend">
         <span>🟩 <strong>Livre</strong> = dia vazio, dá para encaixar um novo projeto</span>
-        <span>🟥 Borda vermelha = pessoa em duas obras no mesmo dia (conflito)</span>
+        <span>🟥 Borda vermelha = horários sobrepostos em duas obras (manhã numa e tarde noutra não é conflito)</span>
+        <span>🚫 Dia bloqueado (holiday, folga…) mostra o motivo e quem bloqueou</span>
         <span>As datas da alocação podem ser menores que as datas da obra.</span>
       </div>
     </div>
@@ -218,6 +225,7 @@
 <dialog id="modal"><div class="modal" id="modalContent"></div></dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 "use strict";
 const $ = (s, el=document) => el.querySelector(s);
@@ -239,7 +247,9 @@ localStorage.removeItem("obra_supabase_config");
 const config = DEFAULT_SUPABASE_CONFIG;
 let supabaseClient = null;
 let currentUser = null;
-let data = JSON.parse(localStorage.getItem("obra_data_v1") || '{"pessoas":[],"obras":[],"alocacoes":[]}');
+let data = JSON.parse(localStorage.getItem("obra_data_v1") || '{"pessoas":[],"obras":[],"alocacoes":[],"bloqueios":[]}');
+data.bloqueios = data.bloqueios || [];
+let migrationPendingBloqueios = false;
 let weekStart = startOfWeek(new Date());
 let view = "semana";
 let members = [];          // convites/acessos da equipe (equipe_membros)
@@ -261,7 +271,28 @@ function notice(msg,type=""){ $("#notice").innerHTML = msg ? `<div class="notice
 function pessoa(id){ return data.pessoas.find(p=>p.id===id); }
 function obra(id){ return data.obras.find(o=>o.id===id); }
 function allocsOn(pessoaId, dayIso){
-  return data.alocacoes.filter(a=>a.pessoa_id===pessoaId && a.data_inicio<=dayIso && a.data_fim>=dayIso);
+  return data.alocacoes.filter(a=>a.pessoa_id===pessoaId && a.data_inicio<=dayIso && a.data_fim>=dayIso)
+    .sort((x,y)=>(x.hora_inicio||"00:00").localeCompare(y.hora_inicio||"00:00"));
+}
+function blocksOn(pessoaId, dayIso){
+  return (data.bloqueios||[]).filter(b=>b.data_inicio<=dayIso && b.data_fim>=dayIso &&
+    (!b.pessoa_id || b.pessoa_id===pessoaId));
+}
+function globalBlocksOn(dayIso){
+  return (data.bloqueios||[]).filter(b=>!b.pessoa_id && b.data_inicio<=dayIso && b.data_fim>=dayIso);
+}
+function isBlocked(pessoaId, dayIso){ return blocksOn(pessoaId,dayIso).length>0; }
+function timeLabel(a){
+  if(!a.hora_inicio || !a.hora_fim) return "dia todo";
+  return a.hora_inicio.slice(0,5)+"–"+a.hora_fim.slice(0,5);
+}
+function timesOverlap(a,b){
+  // Sem horário = dia todo, sobrepõe qualquer outro horário
+  if(!a.hora_inicio || !a.hora_fim || !b.hora_inicio || !b.hora_fim) return true;
+  return a.hora_inicio < b.hora_fim && b.hora_inicio < a.hora_fim;
+}
+function hasConflict(list, alloc){
+  return list.some(x=>x.id!==alloc.id && timesOverlap(x,alloc));
 }
 function visibleDays(){
   const n = Number($("#daysMode").value || 6);
@@ -294,7 +325,9 @@ function bindEvents(){
   $("#daysMode").onchange=render;
   $("#newObraBtn").onclick=()=>openObraForm();
   $("#newPessoaBtn").onclick=()=>openPessoaForm();
-  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[]}; members=[]; historico=[]; workspaceOwnerId=null; myRole="dono"; notice("Você saiu. Faça login para ver os dados."); render(); };
+  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[],bloqueios:[]}; members=[]; historico=[]; workspaceOwnerId=null; myRole="dono"; notice("Você saiu. Faça login para ver os dados."); render(); };
+  $("#blockDayBtn").onclick=()=>openBlockForm();
+  $("#exportExcelBtn").onclick=exportWeekExcel;
   $("#inviteBtn").onclick=openInviteForm;
   $("#refreshHistoricoBtn").onclick=async()=>{ await loadHistorico(); renderHistorico(); };
   $("#searchObras").oninput=renderObras;
@@ -325,16 +358,16 @@ function renderStats(){
   let free=0, busyPeople=new Set(), conflicts=0;
   activePeople.forEach(p=>days.forEach(d=>{
     const list=allocsOn(p.id,iso(d));
-    if(list.length===0) free++;
+    if(list.length===0 && !isBlocked(p.id,iso(d))) free++;
     if(list.length>0) busyPeople.add(p.id);
-    if(list.length>1) conflicts++;
+    if(list.some(a=>hasConflict(list,a))) conflicts++;
   }));
   const obrasSemana=data.obras.filter(o=>overlaps(o.data_inicio,o.data_fim,weekIsoStart,weekIsoEnd) && o.status!=="concluida");
   $("#stats").innerHTML=`
     <div class="stat"><b>${obrasSemana.length}</b><span>obras ativas nesta semana</span></div>
     <div class="stat"><b>${busyPeople.size}/${activePeople.length}</b><span>pessoas alocadas nesta semana</span></div>
     <div class="stat"><b>${free}</b><span>dias livres para encaixar projetos</span></div>
-    <div class="stat"><b style="color:${conflicts?"var(--danger)":"inherit"}">${conflicts}</b><span>conflitos (2 obras no mesmo dia)</span></div>`;
+    <div class="stat"><b style="color:${conflicts?"var(--danger)":"inherit"}">${conflicts}</b><span>conflitos de horário no mesmo dia</span></div>`;
 }
 
 function renderBoard(){
@@ -355,21 +388,28 @@ function renderBoard(){
   const todayIso=iso(new Date());
   const head=days.map(d=>{
     const name=d.toLocaleDateString("pt-BR",{weekday:"short"}).replace(".","");
-    return `<th class="${iso(d)===todayIso?"today":""}">${esc(name)}<br><span style="font-size:16px;color:var(--text)">${fmtShort(d)}</span>${iso(d)===todayIso?" · hoje":""}</th>`;
+    const gb=globalBlocksOn(iso(d));
+    return `<th class="${iso(d)===todayIso?"today":""}">${esc(name)}<br><span style="font-size:16px;color:var(--text)">${fmtShort(d)}</span>${iso(d)===todayIso?" · hoje":""}
+      ${gb.map(b=>`<span class="day-block">🚫 ${esc(b.motivo||"Bloqueado")}<br><small>por ${esc(b.criado_por_email||"equipe")}</small></span>`).join("")}</th>`;
   }).join("");
   const rows=people.map(p=>{
-    const freeCount=days.filter(d=>allocsOn(p.id,iso(d)).length===0).length;
+    const freeCount=days.filter(d=>allocsOn(p.id,iso(d)).length===0 && !isBlocked(p.id,iso(d))).length;
     const cells=days.map(d=>{
-      const dayIso=iso(d), list=allocsOn(p.id,dayIso);
-      if(!list.length){
+      const dayIso=iso(d), list=allocsOn(p.id,dayIso), blocks=blocksOn(p.id,dayIso);
+      const blockHtml=blocks.map(b=>`<div class="blocked" title="Clique para editar o bloqueio" onclick="openBlockForm('${b.id}')">
+          <b>🚫 ${esc(b.motivo||"Dia bloqueado")}</b>
+          <span>${b.pessoa_id?"Bloqueio de "+esc(p.nome):"Bloqueio para todos"}</span>
+          <span>por ${esc(b.criado_por_email||"equipe")}</span></div>`).join("");
+      if(!list.length && !blocks.length){
         return `<td class="cell ${dayIso===todayIso?"today":""}">
           <button class="empty-cell" onclick="openAllocForm(null,'${p.id}','${dayIso}')">Livre<small>clique para encaixar</small></button></td>`;
       }
-      return `<td class="cell ${dayIso===todayIso?"today":""}">${list.map(a=>{
+      return `<td class="cell ${dayIso===todayIso?"today":""}">${blockHtml}${list.map(a=>{
         const o=obra(a.obra_id); if(!o) return "";
-        return `<div class="alloc ${list.length>1?"conflict":""}" style="background:${esc(o.cor||COLORS[0])}"
+        return `<div class="alloc ${hasConflict(list,a)?"conflict":""}" style="background:${esc(o.cor||COLORS[0])}"
           title="${esc(o.nome)} — ${esc(o.endereco||"")}" onclick="openAllocForm('${a.id}')">
-          <b>${esc(o.nome)}</b><span>📍 ${esc(o.endereco||o.cidade||"sem endereço")}</span>
+          <b>${esc(o.nome)}</b><span>🕐 ${esc(timeLabel(a))}</span>
+          <span>📍 ${esc(o.endereco||o.cidade||"sem endereço")}</span>
           <span>${fmt(a.data_inicio)} → ${fmt(a.data_fim)}</span></div>`;
       }).join("")}</td>`;
     }).join("");
@@ -421,7 +461,7 @@ function renderPessoas(){
     .filter(p=>!q || [p.nome,p.funcao,p.telefone].join(" ").toLowerCase().includes(q))
     .sort((a,b)=>a.nome.localeCompare(b.nome));
   $("#pessoasList").innerHTML = list.length ? `<div class="grid">${list.map(p=>{
-    const free=days.filter(d=>allocsOn(p.id,iso(d)).length===0).length;
+    const free=days.filter(d=>allocsOn(p.id,iso(d)).length===0 && !isBlocked(p.id,iso(d))).length;
     const obrasSemana=[...new Set(days.flatMap(d=>allocsOn(p.id,iso(d)).map(a=>obra(a.obra_id)?.nome)).filter(Boolean))];
     return `<article class="card">
       <h3>👷 ${esc(p.nome)} ${p.ativo===false?'<span class="status pausada">Inativo</span>':""}</h3>
@@ -458,14 +498,19 @@ async function loadFromSupabase(){
   const mine=members.find(x=>x.member_user_id===currentUser.id && x.owner_id!==currentUser.id);
   workspaceOwnerId=mine ? mine.owner_id : currentUser.id;
   myRole=mine ? mine.papel : "dono";
-  const [p,o,a]=await Promise.all([
+  const [p,o,a,b]=await Promise.all([
     supabaseClient.from("pessoas").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
     supabaseClient.from("obras").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
-    supabaseClient.from("alocacoes").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio")
+    supabaseClient.from("alocacoes").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
+    supabaseClient.from("bloqueios").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio")
   ]);
   const err=p.error||o.error||a.error;
   if(err) throw err;
-  data={pessoas:p.data||[],obras:o.data||[],alocacoes:a.data||[]};
+  migrationPendingBloqueios=!!b.error;
+  data={pessoas:p.data||[],obras:o.data||[],alocacoes:a.data||[],bloqueios:b.error?[]:(b.data||[])};
+  if(b.error){
+    notice("⚠️ Para usar <strong>bloqueio de dia</strong> e <strong>horários na alocação</strong>, rode o arquivo <code>supabase/atualizacao-bloqueios-e-horarios.sql</code> no SQL Editor do Supabase e recarregue a página.","err");
+  }
   await loadHistorico();
 }
 async function loadHistorico(){
@@ -504,11 +549,12 @@ async function removeRecord(table,id){
     if(error) throw error;
   }
   data[table]=data[table].filter(r=>r.id!==id);
-  if(table!=="alocacoes"){
+  if(table==="pessoas" || table==="obras"){
     const key=table==="pessoas"?"pessoa_id":"obra_id";
     data.alocacoes=data.alocacoes.filter(a=>a[key]!==id);
   }
   if(!supabaseClient || !currentUser) saveLocal();
+  else await loadHistorico();
 }
 async function deleteRecord(table,id,label){
   if(supabaseClient && !currentUser){ alert("Faça login primeiro para alterar os dados do Supabase."); return; }
@@ -588,10 +634,10 @@ function renderHistorico(){
       <p>Assim que alguém criar, editar ou excluir algo, aparece aqui com nome e horário.</p></div>`; return;
   }
   const ACAO={insert:"➕ criou",update:"✏️ editou",delete:"🗑️ excluiu"};
-  const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"alocação",equipe_membros:"acesso da equipe"};
+  const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"alocação",equipe_membros:"acesso da equipe",bloqueios:"bloqueio de dia"};
   el.innerHTML=`<div style="padding:8px 16px 16px">${historico.map(h=>{
     const dados=h.dados_novos||h.dados_anteriores||{};
-    const nome=dados.nome||dados.member_email||"";
+    const nome=dados.nome||dados.member_email||dados.motivo||"";
     const quando=new Date(h.created_at).toLocaleString("pt-BR");
     return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:11px 4px;border-bottom:1px solid var(--line)">
       <span style="min-width:190px;color:var(--muted);font-size:13.5px">${esc(quando)}</span>
@@ -677,7 +723,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
   const selPessoa=a?.pessoa_id||pessoaId||data.pessoas[0].id;
   const selObra=a?.obra_id||obraId||data.obras[0].id;
   openModal(`<h2>${id?"Editar alocação":"Alocar pessoa em uma obra"}</h2>
-  <p class="sub">Escolha quem vai, para qual obra e em quais dias. Se a pessoa já estiver em outra obra nesses dias, o app avisa o conflito.</p>
+  <p class="sub">Escolha quem vai, para qual obra, em quais dias e em que horário. Sem horário = dia todo. Manhã numa obra e tarde noutra <strong>não</strong> gera conflito — ex.: Canton até ao meio-dia e depois Hilton.</p>
   <form id="allocForm"><div class="form">
     <div class="field"><label for="f_pessoa_id">Pessoa *</label><select id="f_pessoa_id" name="pessoa_id" required>
       ${data.pessoas.filter(p=>p.ativo!==false).map(p=>`<option value="${p.id}" ${p.id===selPessoa?"selected":""}>${esc(p.nome)}${p.funcao?" — "+esc(p.funcao):""}</option>`).join("")}
@@ -687,6 +733,12 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
     </select></div>
     ${field("Primeiro dia *","data_inicio",start,"date","required")}
     ${field("Último dia *","data_fim",end,"date","required")}
+    ${field("Hora de início","hora_inicio",(a?.hora_inicio||"").slice(0,5),"time")}
+    ${field("Hora de fim","hora_fim",(a?.hora_fim||"").slice(0,5),"time")}
+    <div class="field full"><span class="hint">Atalhos:
+      <button class="btn small" type="button" onclick="setAllocTime('07:00','12:00')">🌅 Manhã 07:00–12:00</button>
+      <button class="btn small" type="button" onclick="setAllocTime('13:00','17:00')">🌇 Tarde 13:00–17:00</button>
+      <button class="btn small" type="button" onclick="setAllocTime('','')">Dia todo</button></span></div>
     <div class="field full"><label for="f_observacoes">Observações</label>
       <textarea id="f_observacoes" name="observacoes" placeholder="Tarefa da pessoa nesses dias…">${esc(a?.observacoes||"")}</textarea></div>
   </div>
@@ -698,22 +750,132 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
   const form=$("#allocForm");
   const check=()=>{
     const v=formData(form);
+    const novo={hora_inicio:v.hora_inicio||null,hora_fim:v.hora_fim||null};
     const clash=data.alocacoes.filter(x=>x.id!==id && x.pessoa_id===v.pessoa_id &&
-      overlaps(x.data_inicio,x.data_fim,v.data_inicio,v.data_fim));
-    $("#allocWarning").innerHTML=clash.length
-      ? `⚠️ <strong>Conflito:</strong> ${esc(pessoa(v.pessoa_id)?.nome||"")} já está em ${clash.map(x=>esc(obra(x.obra_id)?.nome||"outra obra")).join(", ")} nesse período. Você pode salvar mesmo assim, mas a agenda vai marcar em vermelho.`
-      : "✅ Sem conflito nesse período.";
+      overlaps(x.data_inicio,x.data_fim,v.data_inicio,v.data_fim) && timesOverlap(x,novo));
+    const blocked=data.bloqueios.filter(b=>(!b.pessoa_id||b.pessoa_id===v.pessoa_id) &&
+      overlaps(b.data_inicio,b.data_fim,v.data_inicio,v.data_fim));
+    let msg=clash.length
+      ? `⚠️ <strong>Conflito de horário:</strong> ${esc(pessoa(v.pessoa_id)?.nome||"")} já está em ${clash.map(x=>esc(obra(x.obra_id)?.nome||"outra obra")+" ("+timeLabel(x)+")").join(", ")} nesse período. Ajuste o horário ou salve mesmo assim (a agenda marca em vermelho).`
+      : "✅ Sem conflito de horário nesse período.";
+    if(blocked.length) msg+=`<br>🚫 <strong>Dia bloqueado:</strong> ${blocked.map(b=>esc(b.motivo||"bloqueio")+" (por "+esc(b.criado_por_email||"equipe")+")").join(", ")}.`;
+    $("#allocWarning").innerHTML=msg;
   };
   form.oninput=check; check();
   form.onsubmit=async e=>{
     e.preventDefault(); const v=formData(e.target);
     if(v.data_fim<v.data_inicio){ alert("O último dia não pode ser antes do primeiro."); return; }
+    if((v.hora_inicio && !v.hora_fim) || (!v.hora_inicio && v.hora_fim)){
+      alert("Preencha a hora de início e a hora de fim, ou deixe as duas vazias para dia todo."); return;
+    }
+    if(v.hora_inicio && v.hora_fim<=v.hora_inicio){ alert("A hora de fim precisa ser depois da hora de início."); return; }
+    if(migrationPendingBloqueios && v.hora_inicio){
+      alert("Para salvar horários, rode primeiro o arquivo supabase/atualizacao-bloqueios-e-horarios.sql no SQL Editor do Supabase."); return;
+    }
     try{
-      await persist("alocacoes",{id:id||uid(),pessoa_id:v.pessoa_id,obra_id:v.obra_id,
-        data_inicio:v.data_inicio,data_fim:v.data_fim,observacoes:v.observacoes.trim()});
+      const rec={id:id||uid(),pessoa_id:v.pessoa_id,obra_id:v.obra_id,
+        data_inicio:v.data_inicio,data_fim:v.data_fim,observacoes:v.observacoes.trim()};
+      if(!migrationPendingBloqueios){ rec.hora_inicio=v.hora_inicio||null; rec.hora_fim=v.hora_fim||null; }
+      await persist("alocacoes",rec);
       closeModal(); notice("Alocação salva na agenda.","ok"); render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
   };
+}
+
+function setAllocTime(inicio,fim){
+  const i=$("#f_hora_inicio"), f=$("#f_hora_fim");
+  if(i) i.value=inicio; if(f) f.value=fim;
+  $("#allocForm")?.dispatchEvent(new Event("input",{bubbles:true}));
+}
+
+/* ---------- Bloqueio de dia (holiday, folga...) ---------- */
+function openBlockForm(id=null,pessoaId=null,dayIso=null){
+  const b=id?(data.bloqueios||[]).find(x=>x.id===id):null;
+  const start=b?.data_inicio||dayIso||iso(new Date());
+  const end=b?.data_fim||dayIso||start;
+  openModal(`<h2>${id?"Editar bloqueio":"Bloquear dia"}</h2>
+  <p class="sub">Bloqueie um dia ou período — feriado (holiday) para todos, ou folga/falta de uma pessoa. Na agenda aparece o motivo e quem bloqueou.</p>
+  <form id="blockForm"><div class="form">
+    <div class="field full"><label for="f_pessoa_id">Para quem?</label>
+      <select id="f_pessoa_id" name="pessoa_id">
+        <option value="" ${!b?.pessoa_id && !pessoaId?"selected":""}>🚫 Todos (holiday / empresa fechada)</option>
+        ${data.pessoas.filter(p=>p.ativo!==false).map(p=>`<option value="${p.id}" ${(b?.pessoa_id||pessoaId)===p.id?"selected":""}>${esc(p.nome)}${p.funcao?" — "+esc(p.funcao):""}</option>`).join("")}
+      </select></div>
+    ${field("Primeiro dia *","data_inicio",start,"date","required")}
+    ${field("Último dia *","data_fim",end,"date","required")}
+    <div class="field full"><label for="f_motivo">Motivo / descrição *</label>
+      <input id="f_motivo" name="motivo" required value="${esc(b?.motivo||"")}" placeholder="Holiday, folga, falta, férias, chuva…"></div>
+    ${b?`<div class="field full"><span class="hint">Bloqueado por <strong>${esc(b.criado_por_email||"equipe")}</strong>${b.created_at?" em "+esc(new Date(b.created_at).toLocaleString("pt-BR")):""}.</span></div>`:""}
+  </div><div class="modal-actions">
+    ${id?`<button class="btn danger" type="button" onclick="deleteRecord('bloqueios','${id}','este bloqueio').then(closeModal)">Remover bloqueio</button>`:""}
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">Salvar bloqueio</button></div></form>`);
+  $("#blockForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    if(v.data_fim<v.data_inicio){ alert("O último dia não pode ser antes do primeiro."); return; }
+    if(migrationPendingBloqueios){
+      alert("Para bloquear dias, rode primeiro o arquivo supabase/atualizacao-bloqueios-e-horarios.sql no SQL Editor do Supabase."); return;
+    }
+    try{
+      await persist("bloqueios",{id:id||uid(),pessoa_id:v.pessoa_id||null,
+        data_inicio:v.data_inicio,data_fim:v.data_fim,motivo:v.motivo.trim()});
+      closeModal(); notice("Dia bloqueado na agenda.","ok"); render();
+    }catch(err){ alert("Erro ao bloquear: "+(err.message||err)); }
+  };
+}
+
+/* ---------- Exportar semana para Excel ---------- */
+function exportWeekExcel(){
+  const days=visibleDays();
+  const rows=[];
+  days.forEach(d=>{
+    const dayIso=iso(d);
+    const byObra={};
+    data.alocacoes.filter(a=>a.data_inicio<=dayIso && a.data_fim>=dayIso).forEach(a=>{
+      (byObra[a.obra_id]=byObra[a.obra_id]||[]).push(a);
+    });
+    Object.entries(byObra).forEach(([obraId,list])=>{
+      const o=obra(obraId); if(!o) return;
+      const sorted=list.slice().sort((x,y)=>(x.hora_inicio||"00:00").localeCompare(y.hora_inicio||"00:00"));
+      rows.push({
+        "Data":fmt(dayIso),
+        "Obra":o.nome,
+        "Pessoas na obra":sorted.map(a=>`${pessoa(a.pessoa_id)?.nome||"?"} (${timeLabel(a)})`).join("; "),
+        "Início da obra":fmt(o.data_inicio),
+        "Fim da obra":fmt(o.data_fim),
+        "Horários de trabalho":[...new Set(sorted.map(timeLabel))].join("; ")
+      });
+    });
+    (data.bloqueios||[]).filter(b=>b.data_inicio<=dayIso && b.data_fim>=dayIso).forEach(b=>{
+      rows.push({
+        "Data":fmt(dayIso),
+        "Obra":"🚫 BLOQUEADO — "+(b.motivo||"sem motivo"),
+        "Pessoas na obra":b.pessoa_id?(pessoa(b.pessoa_id)?.nome||"?"):"Todos",
+        "Início da obra":fmt(b.data_inicio),
+        "Fim da obra":fmt(b.data_fim),
+        "Horários de trabalho":"Bloqueado por "+(b.criado_por_email||"equipe")
+      });
+    });
+  });
+  rows.sort((x,y)=>x.Data.split("/").reverse().join("").localeCompare(y.Data.split("/").reverse().join("")) || x.Obra.localeCompare(y.Obra));
+  if(!rows.length){ alert("Não há alocações nem bloqueios nesta semana para exportar."); return; }
+  const filename=`semana-${iso(days[0])}-a-${iso(days[days.length-1])}.xlsx`;
+  if(window.XLSX){
+    const ws=XLSX.utils.json_to_sheet(rows);
+    ws["!cols"]=[{wch:12},{wch:34},{wch:52},{wch:15},{wch:15},{wch:30}];
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,ws,"Semana");
+    XLSX.writeFile(wb,filename);
+  }else{
+    // Reserva: CSV que o Excel abre, se a biblioteca não carregar
+    const cols=Object.keys(rows[0]);
+    const csv="\ufeff"+[cols.join(";")].concat(rows.map(r=>cols.map(c=>`"${String(r[c]).replace(/"/g,'""')}"`).join(";"))).join("\n");
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+    a.download=filename.replace(".xlsx",".csv"); a.click();
+    URL.revokeObjectURL(a.href);
+  }
+  notice(`Planilha da semana exportada: <strong>${esc(filename)}</strong> com data, obra, pessoas, início/fim da obra e horários.`,"ok");
 }
 
 /* ---------- Login ---------- */

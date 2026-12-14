@@ -96,3 +96,18 @@ Uma alocação pode ser mais curta que a obra (ex.: a pessoa só vai de quarta a
 - Custos e pagamentos por obra/pessoa (diárias).
 - Fotos e documentos da obra (Supabase Storage).
 - Avisos de obra terminando e de dias livres na próxima semana.
+
+## Bloqueio de dia, horários e Excel
+
+- **🚫 Bloquear dia**: bloqueia um dia/período para todos (holiday/feriado)
+  ou para uma pessoa (folga, falta, férias), com motivo/descrição. Na
+  agenda aparece quem bloqueou; bloqueios entram no Histórico.
+- **Horários na alocação**: hora de início/fim opcionais (sem horário =
+  dia todo). Manhã numa obra e tarde noutra não gera conflito; só
+  horários sobrepostos marcam vermelho.
+- **📊 Exportar Excel**: baixa a planilha da semana visível (.xlsx) com
+  Data, Obra, Pessoas na obra, Início da obra, Fim da obra e Horários
+  de trabalho, incluindo os dias bloqueados.
+
+Para ativar bloqueio/horários num banco já existente, rode
+`supabase/atualizacao-bloqueios-e-horarios.sql` no SQL Editor do Supabase.
