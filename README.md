@@ -104,7 +104,9 @@ Uma alocação pode ser mais curta que a obra (ex.: a pessoa só vai de quarta a
   agenda aparece quem bloqueou; bloqueios entram no Histórico.
 - **Horários na alocação**: hora de início/fim opcionais (sem horário =
   dia todo). Manhã numa obra e tarde noutra não gera conflito; só
-  horários sobrepostos marcam vermelho.
+  horários sobrepostos **não salvam** — a mesma pessoa não pode ser
+  alocada duas vezes no mesmo horário, nem na mesma obra (trava no app
+  e no banco de dados).
 - **📊 Exportar Excel**: baixa a planilha da semana visível (.xlsx) com
   Data, Obra, Pessoas na obra, Início da obra, Fim da obra e Horários
   de trabalho, incluindo os dias bloqueados.

@@ -163,7 +163,7 @@
       <div class="board-wrap" id="boardWrap"></div>
       <div class="legend">
         <span>🟩 <strong>Livre</strong> = dia vazio, dá para encaixar um novo projeto</span>
-        <span>🟥 Borda vermelha = horários sobrepostos em duas obras (manhã numa e tarde noutra não é conflito)</span>
+        <span>⛔ Mesmo horário duas vezes não salva — nem em outra obra, nem na mesma (manhã numa e tarde noutra pode)</span>
         <span>🚫 Dia bloqueado (holiday, folga…) mostra o motivo e quem bloqueou</span>
         <span>As datas da alocação podem ser menores que as datas da obra.</span>
       </div>
@@ -756,7 +756,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
     const blocked=data.bloqueios.filter(b=>(!b.pessoa_id||b.pessoa_id===v.pessoa_id) &&
       overlaps(b.data_inicio,b.data_fim,v.data_inicio,v.data_fim));
     let msg=clash.length
-      ? `⚠️ <strong>Conflito de horário:</strong> ${esc(pessoa(v.pessoa_id)?.nome||"")} já está em ${clash.map(x=>esc(obra(x.obra_id)?.nome||"outra obra")+" ("+timeLabel(x)+")").join(", ")} nesse período. Ajuste o horário ou salve mesmo assim (a agenda marca em vermelho).`
+      ? `⛔ <strong>Não é possível salvar:</strong> ${esc(pessoa(v.pessoa_id)?.nome||"")} já está alocado(a) em ${clash.map(x=>esc(obra(x.obra_id)?.nome||"outra obra")+" ("+timeLabel(x)+", "+fmt(x.data_inicio)+" → "+fmt(x.data_fim)+")").join(", ")}. Uma pessoa não pode ser alocada duas vezes no mesmo horário, nem na mesma obra. Ajuste o dia/horário ou edite a alocação existente.`
       : "✅ Sem conflito de horário nesse período.";
     if(blocked.length) msg+=`<br>🚫 <strong>Dia bloqueado:</strong> ${blocked.map(b=>esc(b.motivo||"bloqueio")+" (por "+esc(b.criado_por_email||"equipe")+")").join(", ")}.`;
     $("#allocWarning").innerHTML=msg;
@@ -769,6 +769,15 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
       alert("Preencha a hora de início e a hora de fim, ou deixe as duas vazias para dia todo."); return;
     }
     if(v.hora_inicio && v.hora_fim<=v.hora_inicio){ alert("A hora de fim precisa ser depois da hora de início."); return; }
+    const clash=data.alocacoes.filter(x=>x.id!==id && x.pessoa_id===v.pessoa_id &&
+      overlaps(x.data_inicio,x.data_fim,v.data_inicio,v.data_fim) &&
+      timesOverlap(x,{hora_inicio:v.hora_inicio||null,hora_fim:v.hora_fim||null}));
+    if(clash.length){
+      alert(`Não é possível salvar: ${pessoa(v.pessoa_id)?.nome||"a pessoa"} já está alocado(a) em `+
+        clash.map(x=>`${obra(x.obra_id)?.nome||"outra obra"} (${timeLabel(x)}, ${fmt(x.data_inicio)} → ${fmt(x.data_fim)})`).join(", ")+
+        `. Uma pessoa não pode ser alocada duas vezes no mesmo horário, nem na mesma obra. Ajuste o dia/horário ou edite a alocação existente.`);
+      return;
+    }
     if(migrationPendingBloqueios && v.hora_inicio){
       alert("Para salvar horários, rode primeiro o arquivo supabase/atualizacao-bloqueios-e-horarios.sql no SQL Editor do Supabase."); return;
     }

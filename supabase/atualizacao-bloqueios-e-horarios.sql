@@ -105,3 +105,42 @@ create trigger bloqueios_historico
 drop trigger if exists bloqueios_touch on public.bloqueios;
 create trigger bloqueios_touch before update on public.bloqueios
   for each row execute function public.touch_updated_at();
+
+
+-- 3) Trava: a mesma pessoa não pode ser alocada duas vezes no mesmo
+-- horário — nem em outra obra, nem na mesma obra. Sem horário = dia todo.
+create or replace function public.impedir_alocacao_duplicada()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  conflito record;
+begin
+  select a.*, o.nome as obra_nome
+    into conflito
+    from public.alocacoes a
+    left join public.obras o on o.id = a.obra_id
+   where a.id <> new.id
+     and a.owner_id = new.owner_id
+     and a.pessoa_id = new.pessoa_id
+     and a.data_inicio <= new.data_fim
+     and a.data_fim >= new.data_inicio
+     and coalesce(a.hora_inicio, time '00:00') < coalesce(new.hora_fim, time '23:59:59')
+     and coalesce(new.hora_inicio, time '00:00') < coalesce(a.hora_fim, time '23:59:59')
+   limit 1;
+  if found then
+    raise exception 'Pessoa ja alocada nesse horario em % (% a %). Ajuste o dia/horario ou edite a alocacao existente.',
+      coalesce(conflito.obra_nome, 'outra obra'),
+      to_char(conflito.data_inicio, 'DD/MM/YYYY'),
+      to_char(conflito.data_fim, 'DD/MM/YYYY');
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists alocacoes_sem_duplicidade on public.alocacoes;
+create trigger alocacoes_sem_duplicidade
+  before insert or update on public.alocacoes
+  for each row execute function public.impedir_alocacao_duplicada();
