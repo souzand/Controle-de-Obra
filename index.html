@@ -263,6 +263,7 @@ function startOfWeek(d){ const x=new Date(d.getFullYear(),d.getMonth(),d.getDate
 function addDays(d,n){ const x=new Date(d); x.setDate(x.getDate()+n); return x; }
 function iso(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 function parseDate(s){ if(!s) return null; const [y,m,d]=s.split("-").map(Number); return new Date(y,m-1,d); }
+function addDaysIso(s,n){ return iso(addDays(parseDate(s),n)); }
 function fmt(s){ const d=typeof s==="string"?parseDate(s):s; return d ? d.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric"}) : "—"; }
 function fmtShort(d){ return d.toLocaleDateString("pt-BR",{day:"2-digit",month:"short"}).replace(".",""); }
 function overlaps(aStart,aEnd,bStart,bEnd){ return aStart <= bEnd && bStart <= aEnd; }
@@ -407,7 +408,7 @@ function renderBoard(){
       return `<td class="cell ${dayIso===todayIso?"today":""}">${blockHtml}${list.map(a=>{
         const o=obra(a.obra_id); if(!o) return "";
         return `<div class="alloc ${hasConflict(list,a)?"conflict":""}" style="background:${esc(o.cor||COLORS[0])}"
-          title="${esc(o.nome)} — ${esc(o.endereco||"")}" onclick="openAllocForm('${a.id}')">
+          title="${esc(o.nome)} — ${esc(o.endereco||"")}" onclick="openAllocForm('${a.id}',null,'${dayIso}')">
           <b>${esc(o.nome)}</b><span>🕐 ${esc(timeLabel(a))}</span>
           <span>📍 ${esc(o.endereco||o.cidade||"sem endereço")}</span>
           <span>${fmt(a.data_inicio)} → ${fmt(a.data_fim)}</span></div>`;
@@ -722,6 +723,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
   const end=a?.data_fim||dayIso||start;
   const selPessoa=a?.pessoa_id||pessoaId||data.pessoas[0].id;
   const selObra=a?.obra_id||obraId||data.obras[0].id;
+  const clickedDay=a && dayIso && dayIso>=a.data_inicio && dayIso<=a.data_fim ? dayIso : a?.data_inicio;
   openModal(`<h2>${id?"Editar alocação":"Alocar pessoa em uma obra"}</h2>
   <p class="sub">Escolha quem vai, para qual obra, em quais dias e em que horário. Sem horário = dia todo. Manhã numa obra e tarde noutra <strong>não</strong> gera conflito — ex.: Canton até ao meio-dia e depois Hilton.</p>
   <form id="allocForm"><div class="form">
@@ -744,6 +746,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
   </div>
   <div id="allocWarning" class="hint" style="margin-top:12px"></div>
   <div class="modal-actions">
+    ${id?`<button class="btn" type="button" onclick="openAllocExceptionForm('${id}','${clickedDay}')">✂️ Alterar só um dia</button>`:""}
     ${id?`<button class="btn danger" type="button" onclick="deleteRecord('alocacoes','${id}','esta alocação').then(closeModal)">Remover alocação</button>`:""}
     <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
     <button class="btn primary" type="submit">Salvar alocação</button></div></form>`);
@@ -758,6 +761,8 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
     let msg=clash.length
       ? `⛔ <strong>Não é possível salvar:</strong> ${esc(pessoa(v.pessoa_id)?.nome||"")} já está alocado(a) em ${clash.map(x=>esc(obra(x.obra_id)?.nome||"outra obra")+" ("+timeLabel(x)+", "+fmt(x.data_inicio)+" → "+fmt(x.data_fim)+")").join(", ")}. Uma pessoa não pode ser alocada duas vezes no mesmo horário, nem na mesma obra. Ajuste o dia/horário ou edite a alocação existente.`
       : "✅ Sem conflito de horário nesse período.";
+    if(clash.some(x=>x.data_inicio<x.data_fim) && v.data_inicio===v.data_fim)
+      msg+=`<br>✂️ Para dividir <strong>só esse dia</strong> (ex.: manhã na obra atual e tarde em outra) sem mexer nos demais dias, feche aqui, clique na alocação existente nesse dia e use <strong>“Alterar só um dia”</strong>.`;
     if(blocked.length) msg+=`<br>🚫 <strong>Dia bloqueado:</strong> ${blocked.map(b=>esc(b.motivo||"bloqueio")+" (por "+esc(b.criado_por_email||"equipe")+")").join(", ")}.`;
     $("#allocWarning").innerHTML=msg;
   };
@@ -775,7 +780,9 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
     if(clash.length){
       alert(`Não é possível salvar: ${pessoa(v.pessoa_id)?.nome||"a pessoa"} já está alocado(a) em `+
         clash.map(x=>`${obra(x.obra_id)?.nome||"outra obra"} (${timeLabel(x)}, ${fmt(x.data_inicio)} → ${fmt(x.data_fim)})`).join(", ")+
-        `. Uma pessoa não pode ser alocada duas vezes no mesmo horário, nem na mesma obra. Ajuste o dia/horário ou edite a alocação existente.`);
+        `. Uma pessoa não pode ser alocada duas vezes no mesmo horário, nem na mesma obra. Ajuste o dia/horário ou edite a alocação existente.`+
+        (clash.some(x=>x.data_inicio<x.data_fim) && v.data_inicio===v.data_fim
+          ? ` Para dividir só esse dia sem mexer nos demais, clique na alocação existente nesse dia e use "Alterar só um dia".` : ""));
       return;
     }
     if(migrationPendingBloqueios && v.hora_inicio){
@@ -795,6 +802,137 @@ function setAllocTime(inicio,fim){
   const i=$("#f_hora_inicio"), f=$("#f_hora_fim");
   if(i) i.value=inicio; if(f) f.value=fim;
   $("#allocForm")?.dispatchEvent(new Event("input",{bubbles:true}));
+}
+
+/* ---------- Exceção de um dia dentro de uma alocação longa ----------
+   Ex.: pessoa alocada do dia 11 ao 20 numa obra; só no dia 15 ela fica
+   de manhã nessa obra e à tarde em outra. A alocação original é dividida
+   em "antes" (11–14), o dia da exceção (15, em duas partes) e "depois"
+   (16–20) — os demais dias continuam exatamente como estavam. */
+function allocClean(a,overrides={}){
+  const rec={
+    id:overrides.id||a.id,
+    pessoa_id:a.pessoa_id,
+    obra_id:overrides.obra_id||a.obra_id,
+    data_inicio:overrides.data_inicio||a.data_inicio,
+    data_fim:overrides.data_fim||a.data_fim,
+    observacoes:"observacoes" in overrides ? overrides.observacoes : (a.observacoes||"")
+  };
+  if(!migrationPendingBloqueios){
+    rec.hora_inicio="hora_inicio" in overrides ? overrides.hora_inicio : (a.hora_inicio||null);
+    rec.hora_fim="hora_fim" in overrides ? overrides.hora_fim : (a.hora_fim||null);
+  }
+  return rec;
+}
+function planAllocException(a,day,parts){
+  const before=day>a.data_inicio
+    ? allocClean(a,{id:a.id,data_inicio:a.data_inicio,data_fim:addDaysIso(day,-1)}) : null;
+  const after=day<a.data_fim
+    ? allocClean(a,{id:uid(),data_inicio:addDaysIso(day,1),data_fim:a.data_fim}) : null;
+  const partRecs=parts.map(part=>allocClean(a,{
+    id:uid(),obra_id:part.obra_id,data_inicio:day,data_fim:day,
+    hora_inicio:part.hora_inicio,hora_fim:part.hora_fim,observacoes:part.observacoes
+  }));
+  // A primeira escrita encolhe a alocação original para um trecho que não
+  // sobrepõe as partes novas, para a trava do banco não recusar a divisão.
+  if(before) return {before,after,firstUpdate:before,inserts:[...partRecs,...(after?[after]:[])]};
+  if(after) return {before,after,firstUpdate:{...after,id:a.id},inserts:partRecs};
+  return {before,after,firstUpdate:{...partRecs[0],id:a.id},inserts:partRecs.slice(1)};
+}
+function openAllocExceptionForm(id,dayIso=null){
+  const a=data.alocacoes.find(x=>x.id===id);
+  if(!a){ alert("Alocação não encontrada. Recarregue a página."); return; }
+  const p=pessoa(a.pessoa_id), o=obra(a.obra_id);
+  const day=dayIso && dayIso>=a.data_inicio && dayIso<=a.data_fim ? dayIso : a.data_inicio;
+  const otherObra=data.obras.find(x=>x.id!==a.obra_id);
+  const firstStart=(a.hora_inicio||"07:00").slice(0,5);
+  let firstEnd=a.hora_fim && a.hora_fim.slice(0,5)<="12:00" ? a.hora_fim.slice(0,5) : "12:00";
+  if(firstEnd<=firstStart) firstEnd="12:00";
+  const obraOptions=sel=>data.obras.map(x=>
+    `<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.nome)}</option>`).join("");
+  openModal(`<h2>✂️ Alterar só um dia</h2>
+  <p class="sub"><strong>${esc(p?.nome||"Pessoa")}</strong> está em <strong>${esc(o?.nome||"obra")}</strong>
+  de ${fmt(a.data_inicio)} a ${fmt(a.data_fim)} (${esc(timeLabel(a))}).
+  Aqui você muda <strong>um único dia</strong> — por exemplo, manhã na obra atual e tarde em outra.
+  <strong>Os demais dias não mudam.</strong></p>
+  <form id="allocExceptionForm"><div class="form">
+    ${field("Dia da exceção *","dia",day,"date",`required min="${a.data_inicio}" max="${a.data_fim}"`)}
+    <div class="field"><label for="f_obra1">Primeira parte — obra *</label>
+      <select id="f_obra1" name="obra1" required>${obraOptions(a.obra_id)}</select></div>
+    ${field("Primeira parte — início","inicio1",firstStart,"time")}
+    ${field("Primeira parte — fim","fim1",firstEnd,"time")}
+    <div class="field full"><label class="check">
+      <input type="checkbox" name="incluir2" checked> Segunda parte do dia (outra obra, ex.: à tarde)</label></div>
+    <div class="field"><label for="f_obra2">Segunda parte — obra</label>
+      <select id="f_obra2" name="obra2">${obraOptions(otherObra?.id||a.obra_id)}</select></div>
+    ${field("Segunda parte — início","inicio2","13:00","time")}
+    ${field("Segunda parte — fim","fim2","17:00","time")}
+    <div class="field full"><label for="f_obs_excecao">Observações desse dia</label>
+      <textarea id="f_obs_excecao" name="obs_excecao" placeholder="Ex.: só nesse dia vai à tarde para a outra obra…">${esc(a.observacoes||"")}</textarea>
+      <span class="hint">Sem horário numa parte = dia todo (aí não cabe segunda parte).</span></div>
+  </div>
+  <div class="modal-actions">
+    <button class="btn" type="button" onclick="openAllocForm('${a.id}',null,'${day}')">Voltar</button>
+    <button class="btn primary" type="submit">Salvar só esse dia</button></div></form>`);
+  $("#allocExceptionForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    const dia=v.dia;
+    if(!dia || dia<a.data_inicio || dia>a.data_fim){
+      alert(`Escolha um dia entre ${fmt(a.data_inicio)} e ${fmt(a.data_fim)}.`); return;
+    }
+    const rawParts=[{obra_id:v.obra1,hora_inicio:v.inicio1||null,hora_fim:v.fim1||null}];
+    if(v.incluir2) rawParts.push({obra_id:v.obra2,hora_inicio:v.inicio2||null,hora_fim:v.fim2||null});
+    for(const part of rawParts){
+      if((part.hora_inicio && !part.hora_fim) || (!part.hora_inicio && part.hora_fim)){
+        alert("Preencha a hora de início e a de fim de cada parte, ou deixe as duas vazias para dia todo."); return;
+      }
+      if(part.hora_inicio && part.hora_fim<=part.hora_inicio){
+        alert("A hora de fim precisa ser depois da hora de início."); return;
+      }
+    }
+    if(rawParts.length===2 && timesOverlap(rawParts[0],rawParts[1])){
+      alert("As duas partes do dia se sobrepõem. Ajuste os horários — ex.: manhã 07:00–12:00 e tarde 13:00–17:00."); return;
+    }
+    if(migrationPendingBloqueios && rawParts.some(part=>part.hora_inicio)){
+      alert("Para salvar horários, rode primeiro o arquivo supabase/atualizacao-bloqueios-e-horarios.sql no SQL Editor do Supabase."); return;
+    }
+    const clash=data.alocacoes.filter(x=>x.id!==a.id && x.pessoa_id===a.pessoa_id &&
+      x.data_inicio<=dia && x.data_fim>=dia && rawParts.some(part=>timesOverlap(x,part)));
+    if(clash.length){
+      alert(`Não é possível salvar: ${p?.nome||"a pessoa"} já está alocado(a) nesse dia em `+
+        clash.map(x=>`${obra(x.obra_id)?.nome||"outra obra"} (${timeLabel(x)})`).join(", ")+
+        `. Ajuste os horários ou edite aquela alocação.`); return;
+    }
+    const parts=rawParts.map(part=>({...part,observacoes:(v.obs_excecao||"").trim()}));
+    const plan=planAllocException(a,dia,parts);
+    const kept=[];
+    if(plan.before) kept.push(`${fmt(plan.before.data_inicio)} → ${fmt(plan.before.data_fim)}`);
+    if(plan.after) kept.push(`${fmt(plan.after.data_inicio)} → ${fmt(plan.after.data_fim)}`);
+    const dayDesc=parts.map(part=>`${obra(part.obra_id)?.nome||"obra"} (${timeLabel(part)})`).join(" + ");
+    if(!confirm(`Alterar só o dia ${fmt(dia)}?\n\nNesse dia: ${dayDesc}.\n`+
+      (kept.length?`Os demais dias (${kept.join(" e ")}) continuam em ${o?.nome||"obra atual"} (${timeLabel(a)}), sem alteração.`:"")))
+      return;
+    const created=[]; let updated=false;
+    try{
+      await persist("alocacoes",plan.firstUpdate); updated=true;
+      for(const rec of plan.inserts){ await persist("alocacoes",rec); created.push(rec.id); }
+      closeModal();
+      notice(`Só o dia ${fmt(dia)} foi alterado: ${esc(dayDesc)}. Os demais dias continuam como estavam.`,"ok");
+      render();
+    }catch(err){
+      console.error(err);
+      // Desfaz o que já entrou e restaura a alocação original inteira.
+      let restored=false;
+      try{
+        for(const cid of created) await removeRecord("alocacoes",cid);
+        if(updated) await persist("alocacoes",allocClean(a));
+        restored=true;
+      }catch(rollbackErr){ console.error(rollbackErr); }
+      alert("Erro ao salvar: "+(err.message||err)+
+        (restored?" A alocação original foi restaurada, sem alteração.":" Confira a agenda antes de tentar de novo."));
+      render();
+    }
+  };
 }
 
 /* ---------- Bloqueio de dia (holiday, folga...) ---------- */

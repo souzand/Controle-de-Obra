@@ -107,6 +107,11 @@ Uma alocação pode ser mais curta que a obra (ex.: a pessoa só vai de quarta a
   horários sobrepostos **não salvam** — a mesma pessoa não pode ser
   alocada duas vezes no mesmo horário, nem na mesma obra (trava no app
   e no banco de dados).
+- **✂️ Alterar só um dia**: clicando numa alocação longa (ex.: dia 11 ao
+  20) e em "Alterar só um dia", dá para dividir um único dia (ex.: dia
+  15 de manhã na obra atual e à tarde em outra) sem mexer nos demais
+  dias — a alocação é dividida em antes (11–14), o dia da exceção (15)
+  e depois (16–20), mantendo obra e horário originais nos outros dias.
 - **📊 Exportar Excel**: baixa a planilha da semana visível (.xlsx) com
   Data, Obra, Pessoas na obra, Início da obra, Fim da obra e Horários
   de trabalho, incluindo os dias bloqueados.
