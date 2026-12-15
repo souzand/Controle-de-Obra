@@ -192,6 +192,14 @@
         <div><h2>Obras</h2><p>Endereço, cliente, início, término, status e equipe alocada.</p></div>
         <div class="spacer"></div>
         <input type="search" id="searchObras" placeholder="Buscar obra, cliente ou endereço…">
+        <select id="filtroStatusObras" aria-label="Filtrar obras por situação">
+          <option value="">Todas as situações</option>
+          <option value="abertas">Em aberto</option>
+          <option value="andamento">Em andamento</option>
+          <option value="planejada">Planejada</option>
+          <option value="pausada">Pausada</option>
+          <option value="concluida">Concluída</option>
+        </select>
         <button class="btn primary" id="newObraBtn" type="button">+ Nova obra</button>
       </div>
       <div id="obrasList"></div>
@@ -232,8 +240,10 @@
     <div class="panel">
       <div class="panel-head">
         <div><h2>Acesso da equipe</h2>
-        <p>Convide outros e-mails para ver e editar os mesmos dados. Cada pessoa entra com o próprio login e senha — nada de compartilhar senha.</p></div>
+        <p>Convide outros e-mails ou cadastre a pessoa você mesmo com uma senha temporária. Depois de entrar, ela altera a senha.</p></div>
         <div class="spacer"></div>
+        <button class="btn" id="changePasswordBtn" type="button">🔑 Alterar minha senha</button>
+        <button class="btn" id="createMemberBtn" type="button">+ Cadastrar pessoa</button>
         <button class="btn primary" id="inviteBtn" type="button">+ Convidar e-mail</button>
       </div>
       <div id="equipeList"></div>
@@ -426,6 +436,9 @@ function bindEvents(){
   $("#blockDayBtn").onclick=()=>openBlockForm();
   $("#exportExcelBtn").onclick=exportWeekExcel;
   $("#inviteBtn").onclick=openInviteForm;
+  $("#createMemberBtn").onclick=openCreateMemberForm;
+  $("#changePasswordBtn").onclick=openChangePasswordForm;
+  $("#filtroStatusObras").onchange=renderObras;
   $("#refreshHistoricoBtn").onclick=async()=>{ await loadHistorico(); renderHistorico(); };
   $("#searchObras").oninput=renderObras;
   $("#searchPessoas").oninput=renderPessoas;
@@ -528,13 +541,32 @@ function obraProgress(o){
   if(!start||!end||end<=start) return o.status==="concluida"?100:0;
   return Math.max(0,Math.min(100,Math.round((now-start)/(end-start)*100)));
 }
+const STATUS_ORDEM={andamento:0,planejada:1,pausada:2,concluida:3};
+function obraEmAberto(o){ return o.status!=="concluida"; }
 function renderObras(){
   const q=($("#searchObras").value||"").toLowerCase();
+  const filtro=$("#filtroStatusObras");
+  const statusSel=filtro?.value||"";
   // Overhead não aparece na aba Obras: ele só existe no menu da Movimentação.
-  const list=data.obras
-    .filter(o=>!isOverhead(o))
+  const todas=data.obras.filter(o=>!isOverhead(o));
+  if(filtro){
+    const conta=fn=>todas.filter(fn).length;
+    const rotulos={
+      "":`Todas as situações (${todas.length})`,
+      abertas:`Em aberto (${conta(obraEmAberto)})`,
+      andamento:`Em andamento (${conta(o=>o.status==="andamento")})`,
+      planejada:`Planejada (${conta(o=>o.status==="planejada")})`,
+      pausada:`Pausada (${conta(o=>o.status==="pausada")})`,
+      concluida:`Concluída (${conta(o=>o.status==="concluida")})`
+    };
+    [...filtro.options].forEach(op=>{ op.textContent=rotulos[op.value]||op.textContent; });
+  }
+  const list=todas
+    .filter(o=>!statusSel || (statusSel==="abertas" ? obraEmAberto(o) : o.status===statusSel))
     .filter(o=>!q || [o.nome,o.cliente,o.endereco,o.cidade].join(" ").toLowerCase().includes(q))
-    .sort((a,b)=>a.data_inicio.localeCompare(b.data_inicio));
+    // Projetos em aberto sempre no topo; concluídos por último.
+    .sort((a,b)=>((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9))
+      || a.data_inicio.localeCompare(b.data_inicio));
   $("#obrasList").innerHTML = list.length ? `<div class="grid">${list.map(o=>{
     const team=[...new Set(data.alocacoes.filter(a=>a.obra_id===o.id).map(a=>pessoa(a.pessoa_id)?.nome).filter(Boolean))];
     return `<article class="card">
@@ -718,7 +750,7 @@ function renderEquipe(){
   el.innerHTML=`<div class="grid">
     <article class="card"><h3>👑 ${myRole==="dono"?"Você (dono dos dados)":"Dados compartilhados com você"}</h3>
       <p>${esc(currentUser.email||"")} · seu papel: <strong>${esc(PAPEL[myRole]||myRole)}</strong></p>
-      <p>${myRole==="dono"?"Convide o e-mail de quem vai trabalhar com você. A pessoa cria a conta dela neste mesmo endereço do app e, ao entrar, passa a ver os mesmos dados.":"Você está vendo os dados compartilhados pelo dono. Suas alterações ficam registradas no histórico com seu e-mail."}</p>
+      <p>${myRole==="dono"?"Convide o e-mail de quem vai trabalhar com você, ou cadastre a pessoa você mesmo com uma senha temporária (botão + Cadastrar pessoa). Ao entrar, ela vê os mesmos dados e pode alterar a senha.":"Você está vendo os dados compartilhados pelo dono. Suas alterações ficam registradas no histórico com seu e-mail."}</p>
     </article>
     ${rows.map(m=>`<article class="card">
       <h3>${m.member_user_id?"✅":"⏳"} ${esc(m.member_email)}</h3>
@@ -755,6 +787,124 @@ function openInviteForm(){
       notice(`Convite criado para <strong>${esc(email)}</strong>. Peça para a pessoa abrir o app, criar a conta com esse e-mail e entrar.`,"ok");
       render();
     }catch(err){ alert("Erro ao convidar: "+(err.message||err)); }
+  };
+}
+function gerarSenhaTemporaria(){
+  const letras="abcdefghjkmnpqrstuvwxyz", numeros="23456789";
+  const pick=s=>s[Math.floor(Math.random()*s.length)];
+  let senha="";
+  for(let i=0;i<4;i++) senha+=pick(letras);
+  senha+="-";
+  for(let i=0;i<4;i++) senha+=pick(numeros);
+  senha+="-";
+  for(let i=0;i<4;i++) senha+=pick(letras).toUpperCase();
+  return senha;
+}
+/* O dono/admin cadastra a conta da pessoa com o e-mail que ela
+   forneceu e uma senha temporária, já dando o acesso à equipe.
+   A pessoa entra e altera a senha em "Alterar minha senha".
+   Usa um cliente separado para não derrubar o login de quem cadastra. */
+function openCreateMemberForm(){
+  if(!supabaseClient || !currentUser){ alert("Faça login primeiro."); openAuth(); return; }
+  if(!(myRole==="dono"||myRole==="admin")){ alert("Só o dono ou um admin pode cadastrar pessoas."); return; }
+  openModal(`<h2>Cadastrar pessoa da equipe</h2>
+  <p class="sub">Use o e-mail que a pessoa forneceu e crie uma senha temporária.
+  Depois você envia a senha para ela; ao entrar no app, ela altera a senha em
+  <strong>Acesso da equipe → Alterar minha senha</strong>.</p>
+  <form id="createMemberForm"><div class="form">
+    ${field("E-mail da pessoa *","member_email","","email","required placeholder='nome@exemplo.com'")}
+    <div class="field"><label for="f_senha_temporaria">Senha temporária *</label>
+      <div class="file-row">
+        <input id="f_senha_temporaria" name="senha_temporaria" required minlength="8"
+          value="${gerarSenhaTemporaria()}" style="flex:1;min-width:160px">
+        <button class="btn small" id="gerarSenhaBtn" type="button">Gerar outra</button>
+      </div>
+      <span class="hint">Anote esta senha para enviar à pessoa. Ela troca depois de entrar.</span></div>
+    <div class="field"><label for="f_papel_cadastro">Papel</label><select id="f_papel_cadastro" name="papel">
+      <option value="editor" selected>Editor — vê e edita</option>
+      <option value="leitor">Leitor — só vê</option>
+      <option value="admin">Admin — gerencia acessos e edita</option>
+    </select></div>
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" id="createMemberSubmit" type="submit">Cadastrar e dar acesso</button></div></form>`);
+  $("#gerarSenhaBtn").onclick=()=>{ $("#f_senha_temporaria").value=gerarSenhaTemporaria(); };
+  $("#createMemberForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    const email=v.member_email.trim().toLowerCase();
+    const senha=v.senha_temporaria;
+    if(email===(currentUser.email||"").toLowerCase()){ alert("Esse é o seu próprio e-mail."); return; }
+    if(!senha || senha.length<8){ alert("A senha temporária precisa de pelo menos 8 caracteres."); return; }
+    const submitBtn=$("#createMemberSubmit");
+    submitBtn.disabled=true; submitBtn.textContent="Cadastrando…";
+    try{
+      const clienteCadastro=window.supabase.createClient(config.url,config.anonKey,{
+        auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}
+      });
+      const {data:res,error}=await clienteCadastro.auth.signUp({
+        email,password:senha,
+        options:{emailRedirectTo:location.origin+location.pathname}
+      });
+      if(error) throw error;
+      const novoUsuario=res?.user;
+      if(!novoUsuario || (Array.isArray(novoUsuario.identities) && novoUsuario.identities.length===0)){
+        throw new Error("Este e-mail já tem conta no app. Use o convite normal: a pessoa entra com a senha dela (ou usa 'esqueci minha senha' no login).");
+      }
+      await clienteCadastro.auth.signOut().catch(()=>{});
+      const existente=members.find(m=>m.owner_id===workspaceOwnerId &&
+        m.member_email.toLowerCase()===email);
+      const registro={owner_id:workspaceOwnerId,member_email:email,
+        papel:v.papel,member_user_id:novoUsuario.id};
+      const {error:errMembro}=existente
+        ? await supabaseClient.from("equipe_membros").update(registro).eq("id",existente.id)
+        : await supabaseClient.from("equipe_membros").insert(registro);
+      if(errMembro) throw errMembro;
+      await loadFromSupabase(); render();
+      const mensagem=`Olá! Cadastrei você no Controle de Obra.\n`+
+        `Endereço: ${location.origin}${location.pathname}\n`+
+        `E-mail: ${email}\nSenha temporária: ${senha}\n`+
+        `Se chegar um e-mail de confirmação, clique nele antes de entrar. `+
+        `Depois de entrar, troque a senha em Acesso da equipe > Alterar minha senha.`;
+      openModal(`<h2>✅ Pessoa cadastrada</h2>
+      <p class="sub">Conta criada para <strong>${esc(email)}</strong> já com acesso à equipe.
+      Envie a mensagem abaixo para a pessoa (WhatsApp, e-mail…). Se o Supabase enviar
+      um e-mail de confirmação, ela precisa clicar nele antes do primeiro login.</p>
+      <div class="field full"><label>Mensagem pronta para enviar</label>
+        <textarea id="mensagemCadastro" readonly style="min-height:130px">${esc(mensagem)}</textarea></div>
+      <div class="modal-actions">
+        <button class="btn" id="copiarMensagemBtn" type="button">Copiar mensagem</button>
+        <button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
+      $("#copiarMensagemBtn").onclick=async()=>{
+        try{ await navigator.clipboard.writeText(mensagem); notice("Mensagem copiada.","ok"); }
+        catch(err){ $("#mensagemCadastro").select(); document.execCommand("copy"); notice("Mensagem copiada.","ok"); }
+      };
+    }catch(err){
+      alert("Erro ao cadastrar: "+(err.message||err));
+      submitBtn.disabled=false; submitBtn.textContent="Cadastrar e dar acesso";
+    }
+  };
+}
+function openChangePasswordForm(){
+  if(!supabaseClient || !currentUser){ alert("Faça login primeiro."); openAuth(); return; }
+  openModal(`<h2>Alterar minha senha</h2>
+  <p class="sub">Conta: <strong>${esc(currentUser.email||"")}</strong>.
+  Se você entrou com uma senha temporária, troque agora por uma senha só sua.</p>
+  <form id="changePasswordForm"><div class="form">
+    ${field("Nova senha *","nova_senha","","password","required minlength='8' autocomplete='new-password'")}
+    ${field("Repita a nova senha *","repetir_senha","","password","required minlength='8' autocomplete='new-password'")}
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">Alterar senha</button></div></form>`);
+  $("#changePasswordForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    if(v.nova_senha.length<8){ alert("A nova senha precisa de pelo menos 8 caracteres."); return; }
+    if(v.nova_senha!==v.repetir_senha){ alert("As duas senhas não são iguais."); return; }
+    try{
+      const {error}=await supabaseClient.auth.updateUser({password:v.nova_senha});
+      if(error) throw error;
+      closeModal();
+      notice("Senha alterada. Da próxima vez, entre com a nova senha.","ok");
+    }catch(err){ alert("Erro ao alterar a senha: "+(err.message||err)); }
   };
 }
 async function removeMember(id,email){

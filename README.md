@@ -3,6 +3,9 @@
 Aplicativo web para gerenciar obras e a semana da equipe:
 
 - **Obras**: nome, cliente, endereço, cidade, data de início, data de término, status e cor na agenda.
+  Busca por nome/cliente/endereço e filtro por situação (todas, em aberto,
+  em andamento, planejada, pausada, concluída), com contadores. Projetos
+  **em aberto ficam sempre no topo**; concluídos vão para o fim.
 - **Pessoas**: nome, função, telefone/WhatsApp, observações e ativo/inativo.
 - **Semana da equipe**: quadro com cada pessoa × cada dia (segunda a sábado, segunda a sexta ou semana inteira).
   - Dia **livre** aparece em verde — clique nele para encaixar a pessoa em uma obra/projeto novo.
@@ -10,7 +13,13 @@ Aplicativo web para gerenciar obras e a semana da equipe:
   - Contadores no topo: obras da semana, pessoas alocadas, dias livres e conflitos.
   - Botão de imprimir a agenda da semana.
 - **Acesso da equipe**: o dono convida outros e-mails (admin, editor ou leitor);
-  cada pessoa entra com o próprio login e vê/edita os mesmos dados.
+  cada pessoa entra com o próprio login e vê/edita os mesmos dados. Se a pessoa
+  tiver dificuldade de se cadastrar, o dono/admin usa **+ Cadastrar pessoa**:
+  cria a conta com o e-mail que ela forneceu e uma **senha temporária**
+  (gerada pelo app), já com o acesso liberado, e recebe uma mensagem pronta
+  para enviar a ela. Depois de entrar, a pessoa troca a senha em
+  **Acesso da equipe → Alterar minha senha**. Se o Supabase pedir confirmação
+  de e-mail, a pessoa clica no e-mail de confirmação antes do primeiro login.
 - **Histórico de alterações**: toda criação, edição e exclusão fica registrada
   no banco com quem fez e quando — e não pode ser apagada pelo app.
 
