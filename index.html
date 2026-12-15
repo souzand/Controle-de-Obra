@@ -104,6 +104,21 @@
   .modal-actions{display:flex;gap:9px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
   .check{display:flex;gap:9px;align-items:center;font-weight:600}
   .check input{width:auto}
+  .toggle-row{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+  .toggle-btn{border:2px solid var(--line);background:#fff;border-radius:11px;padding:12px;font-weight:800;color:var(--muted)}
+  .toggle-btn.active-entrada{border-color:var(--ok);background:var(--ok-bg);color:#14532d}
+  .toggle-btn.active-saida{border-color:var(--danger);background:var(--danger-bg);color:#7f1d1d}
+  .fin-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin:14px 0}
+  .fin-summary div{background:#f8fafc;border:1px solid var(--line);border-radius:11px;padding:10px;text-align:center}
+  .fin-summary b{display:block;font-size:16px}
+  .fin-summary span{font-size:12px;color:var(--muted);font-weight:700}
+  .money-in{color:var(--ok)} .money-out{color:var(--danger)}
+  .fin-list{margin-top:16px;border-top:1px solid var(--line);max-height:300px;overflow:auto}
+  .fin-row{display:flex;gap:10px;align-items:center;padding:10px 2px;border-bottom:1px solid var(--line);font-size:14px}
+  .fin-row .grow{flex:1;min-width:0}
+  .fin-row small{display:block;color:var(--muted);margin-top:2px;line-height:1.35}
+  .fin-row .valor{font-weight:800;white-space:nowrap}
+  .card.overhead{border:2px solid #334155;background:#f8fafc}
   .legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:13px;padding:12px 16px;border-top:1px solid var(--line)}
   footer{max-width:1440px;margin:auto;padding:0 20px 28px;color:var(--muted);font-size:13px;line-height:1.6}
   @media(max-width:640px){main{padding:14px}.form{grid-template-columns:1fr}.week-label{min-width:0;width:100%}.title p{display:none}}
@@ -176,6 +191,7 @@
         <div><h2>Obras</h2><p>Endereço, cliente, início, término, status e equipe alocada.</p></div>
         <div class="spacer"></div>
         <input type="search" id="searchObras" placeholder="Buscar obra, cliente ou endereço…">
+        <button class="btn" id="overheadBtn" type="button">+ Criar projeto Overhead</button>
         <button class="btn primary" id="newObraBtn" type="button">+ Nova obra</button>
       </div>
       <div id="obrasList"></div>
@@ -247,9 +263,23 @@ localStorage.removeItem("obra_supabase_config");
 const config = DEFAULT_SUPABASE_CONFIG;
 let supabaseClient = null;
 let currentUser = null;
-let data = JSON.parse(localStorage.getItem("obra_data_v1") || '{"pessoas":[],"obras":[],"alocacoes":[],"bloqueios":[]}');
+let data = JSON.parse(localStorage.getItem("obra_data_v1") || '{"pessoas":[],"obras":[],"alocacoes":[],"bloqueios":[],"lancamentos":[],"categorias_financeiras":[]}');
 data.bloqueios = data.bloqueios || [];
+data.lancamentos = data.lancamentos || [];
+data.categorias_financeiras = data.categorias_financeiras || [];
 let migrationPendingBloqueios = false;
+let migrationPendingFinanceiro = false;
+let allocFormContext = null;      // para voltar à alocação depois de criar obra
+let exceptionFormContext = null;  // idem, na exceção de um dia
+// Categorias padrão (as que o Anderson já usa na planilha da Innova);
+// novas categorias podem ser cadastradas no próprio lançamento.
+const CATEGORIAS_PADRAO = {
+  entrada:["Receita do Trabalho","Anteriores - Entrada/Despesa","Outros"],
+  saida:["Mão de Obra","Materiais","Combustível","Runner","Alimentação","Drywall",
+    "Salário dono","Custos administrativos","Subcontratados","Ferramentas",
+    "Troca de óleo","Licenças e Taxas","Juros","Erro/Correção",
+    "Anteriores - Entrada/Despesa","Outros"]
+};
 let weekStart = startOfWeek(new Date());
 let view = "semana";
 let members = [];          // convites/acessos da equipe (equipe_membros)
@@ -295,6 +325,39 @@ function timesOverlap(a,b){
 function hasConflict(list, alloc){
   return list.some(x=>x.id!==alloc.id && timesOverlap(x,alloc));
 }
+function money(v){
+  return Number(v||0).toLocaleString("en-US",{style:"currency",currency:"USD"});
+}
+function isOverhead(o){ return (o?.nome||"").trim().toLowerCase()==="overhead"; }
+function categoriasPara(tipo){
+  const seen=new Set(), out=[];
+  const custom=(data.categorias_financeiras||[])
+    .filter(c=>c.tipo===tipo).map(c=>c.nome).sort((x,y)=>x.localeCompare(y));
+  for(const nome of [...(CATEGORIAS_PADRAO[tipo]||[]),...custom]){
+    const key=nome.trim().toLowerCase();
+    if(nome.trim() && !seen.has(key)){ seen.add(key); out.push(nome.trim()); }
+  }
+  return out;
+}
+function financeTotals(obraId){
+  const list=(data.lancamentos||[]).filter(l=>l.obra_id===obraId);
+  const entradas=list.filter(l=>l.tipo==="entrada").reduce((s,l)=>s+Number(l.valor||0),0);
+  const saidas=list.filter(l=>l.tipo==="saida").reduce((s,l)=>s+Number(l.valor||0),0);
+  return {entradas,saidas,saldo:entradas-saidas,count:list.length};
+}
+function horaExtraLabel(v){
+  const n=Number(v||0); if(!n) return "";
+  const h=Math.floor(n), m=Math.round((n-h)*60);
+  return "+"+(h?h+"h":"")+(m?String(m).padStart(2,"0"):"")+" extra";
+}
+function horaExtraOptions(selected){
+  const sel=Number(selected||0), out=[];
+  for(let v=0;v<=8.001;v+=0.5){
+    const val=Math.round(v*10)/10;
+    out.push(`<option value="${val}" ${val===sel?"selected":""}>${val===0?"Sem hora extra":horaExtraLabel(val).replace("+","")}</option>`);
+  }
+  return out.join("");
+}
 function visibleDays(){
   const n = Number($("#daysMode").value || 6);
   return Array.from({length:n},(_,i)=>addDays(weekStart,i));
@@ -325,8 +388,9 @@ function bindEvents(){
   $("#thisWeek").onclick=()=>{ weekStart=startOfWeek(new Date()); render(); };
   $("#daysMode").onchange=render;
   $("#newObraBtn").onclick=()=>openObraForm();
+  $("#overheadBtn").onclick=createOverheadProject;
   $("#newPessoaBtn").onclick=()=>openPessoaForm();
-  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[],bloqueios:[]}; members=[]; historico=[]; workspaceOwnerId=null; myRole="dono"; notice("Você saiu. Faça login para ver os dados."); render(); };
+  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[],bloqueios:[],lancamentos:[],categorias_financeiras:[]}; members=[]; historico=[]; workspaceOwnerId=null; myRole="dono"; notice("Você saiu. Faça login para ver os dados."); render(); };
   $("#blockDayBtn").onclick=()=>openBlockForm();
   $("#exportExcelBtn").onclick=exportWeekExcel;
   $("#inviteBtn").onclick=openInviteForm;
@@ -409,7 +473,7 @@ function renderBoard(){
         const o=obra(a.obra_id); if(!o) return "";
         return `<div class="alloc ${hasConflict(list,a)?"conflict":""}" style="background:${esc(o.cor||COLORS[0])}"
           title="${esc(o.nome)} — ${esc(o.endereco||"")}" onclick="openAllocForm('${a.id}',null,'${dayIso}')">
-          <b>${esc(o.nome)}</b><span>🕐 ${esc(timeLabel(a))}</span>
+          <b>${esc(o.nome)}</b><span>🕐 ${esc(timeLabel(a))}${Number(a.hora_extra||0)?" · ⏱️ "+esc(horaExtraLabel(a.hora_extra)):""}</span>
           <span>📍 ${esc(o.endereco||o.cidade||"sem endereço")}</span>
           <span>${fmt(a.data_inicio)} → ${fmt(a.data_fim)}</span></div>`;
       }).join("")}</td>`;
@@ -430,14 +494,18 @@ function obraProgress(o){
 }
 function renderObras(){
   const q=($("#searchObras").value||"").toLowerCase();
+  const overhead=data.obras.find(isOverhead);
+  const overheadBtn=$("#overheadBtn");
+  if(overheadBtn) overheadBtn.textContent=overhead?"💰 Overhead: entradas e saídas":"+ Criar projeto Overhead";
   const list=data.obras
     .filter(o=>!q || [o.nome,o.cliente,o.endereco,o.cidade].join(" ").toLowerCase().includes(q))
-    .sort((a,b)=>a.data_inicio.localeCompare(b.data_inicio));
+    .sort((a,b)=>(isOverhead(b)-isOverhead(a)) || a.data_inicio.localeCompare(b.data_inicio));
   $("#obrasList").innerHTML = list.length ? `<div class="grid">${list.map(o=>{
     const team=[...new Set(data.alocacoes.filter(a=>a.obra_id===o.id).map(a=>pessoa(a.pessoa_id)?.nome).filter(Boolean))];
-    return `<article class="card">
+    const fin=financeTotals(o.id);
+    return `<article class="card ${isOverhead(o)?"overhead":""}">
       <div style="display:flex;gap:10px;align-items:start;justify-content:space-between">
-        <h3>${esc(o.nome)}</h3><span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>
+        <h3>${isOverhead(o)?"🏢 ":""}${esc(o.nome)}</h3><span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>
       </div>
       <p>👤 Cliente: <strong>${esc(o.cliente||"—")}</strong></p>
       <p>📍 ${esc(o.endereco||"Endereço não informado")}${o.cidade?" · "+esc(o.cidade):""}</p>
@@ -445,14 +513,39 @@ function renderObras(){
       ${o.observacoes?`<p>${esc(o.observacoes)}</p>`:""}
       <div class="progress"><i style="width:${obraProgress(o)}%;background:${esc(o.cor||COLORS[0])}"></i></div>
       <p style="font-size:12.5px">${obraProgress(o)}% do prazo decorrido</p>
+      <p>💰 Entradas <strong class="money-in">${money(fin.entradas)}</strong> ·
+         Saídas <strong class="money-out">${money(fin.saidas)}</strong> ·
+         Saldo <strong class="${fin.saldo<0?"money-out":"money-in"}">${money(fin.saldo)}</strong>
+         <span style="font-size:12px">(${fin.count} lançamento(s))</span></p>
       <div class="chips">${team.length?team.map(n=>`<span class="chip">👷 ${esc(n)}</span>`).join(""):'<span class="chip">Ninguém alocado ainda</span>'}</div>
       <div class="card-actions">
+        <button class="btn small primary" onclick="openFinanceiro('${o.id}')">💰 Entradas e saídas</button>
         <button class="btn small" onclick="openObraForm('${o.id}')">Editar</button>
         <button class="btn small" onclick="openAllocForm(null,null,null,'${o.id}')">Alocar pessoa</button>
-        <button class="btn small danger" onclick="deleteRecord('obras','${o.id}','esta obra e suas alocações')">Excluir</button>
+        <button class="btn small danger" onclick="deleteRecord('obras','${o.id}','esta obra, suas alocações e seus lançamentos')">Excluir</button>
       </div></article>`;
   }).join("")}</div>`
-  : `<div class="empty"><h3>Nenhuma obra cadastrada</h3><p>Cadastre a primeira obra com endereço e datas.</p><button class="btn primary" onclick="openObraForm()">+ Nova obra</button></div>`;
+  : `<div class="empty"><h3>Nenhuma obra cadastrada</h3><p>Cadastre a primeira obra com endereço e datas, ou crie o projeto Overhead para os custos diretos da empresa.</p>
+     <button class="btn primary" onclick="openObraForm()">+ Nova obra</button>
+     <button class="btn" onclick="createOverheadProject()">+ Criar projeto Overhead</button></div>`;
+}
+
+async function createOverheadProject(){
+  const existing=data.obras.find(isOverhead);
+  if(existing){ openFinanceiro(existing.id); return; }
+  const today=new Date();
+  try{
+    const saved=await persist("obras",{
+      id:uid(),nome:"Overhead",cliente:"Empresa",
+      endereco:"Custos diretos da empresa",cidade:"",
+      data_inicio:iso(today),data_fim:iso(addDays(today,364)),
+      status:"andamento",cor:"#334155",
+      observacoes:"Projeto para lançar os custos diretos da empresa (overhead), sem obra de cliente."
+    });
+    view="obras"; render();
+    notice("Projeto <strong>Overhead</strong> criado. Lance nele os custos diretos da empresa.","ok");
+    openFinanceiro(saved.id);
+  }catch(err){ alert("Erro ao criar o projeto Overhead: "+(err.message||err)); }
 }
 
 function renderPessoas(){
@@ -499,18 +592,27 @@ async function loadFromSupabase(){
   const mine=members.find(x=>x.member_user_id===currentUser.id && x.owner_id!==currentUser.id);
   workspaceOwnerId=mine ? mine.owner_id : currentUser.id;
   myRole=mine ? mine.papel : "dono";
-  const [p,o,a,b]=await Promise.all([
+  const [p,o,a,b,l,c]=await Promise.all([
     supabaseClient.from("pessoas").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
     supabaseClient.from("obras").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
     supabaseClient.from("alocacoes").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
-    supabaseClient.from("bloqueios").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio")
+    supabaseClient.from("bloqueios").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
+    supabaseClient.from("lancamentos").select("*").eq("owner_id",workspaceOwnerId).order("data",{ascending:false}),
+    supabaseClient.from("categorias_financeiras").select("*").eq("owner_id",workspaceOwnerId).order("nome")
   ]);
   const err=p.error||o.error||a.error;
   if(err) throw err;
   migrationPendingBloqueios=!!b.error;
-  data={pessoas:p.data||[],obras:o.data||[],alocacoes:a.data||[],bloqueios:b.error?[]:(b.data||[])};
-  if(b.error){
-    notice("⚠️ Para usar <strong>bloqueio de dia</strong> e <strong>horários na alocação</strong>, rode o arquivo <code>supabase/atualizacao-bloqueios-e-horarios.sql</code> no SQL Editor do Supabase e recarregue a página.","err");
+  migrationPendingFinanceiro=!!(l.error||c.error);
+  data={pessoas:p.data||[],obras:o.data||[],alocacoes:a.data||[],
+    bloqueios:b.error?[]:(b.data||[]),
+    lancamentos:l.error?[]:(l.data||[]),
+    categorias_financeiras:c.error?[]:(c.data||[])};
+  const warnings=[];
+  if(b.error) warnings.push("para usar <strong>bloqueio de dia</strong> e <strong>horários na alocação</strong>, rode <code>supabase/atualizacao-bloqueios-e-horarios.sql</code>");
+  if(l.error||c.error) warnings.push("para usar <strong>entradas/saídas</strong> e <strong>hora extra</strong>, rode <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code>");
+  if(warnings.length){
+    notice("⚠️ Falta ativar no banco: "+warnings.join("; ")+" no SQL Editor do Supabase e recarregue a página.","err");
   }
   await loadHistorico();
 }
@@ -554,6 +656,7 @@ async function removeRecord(table,id){
     const key=table==="pessoas"?"pessoa_id":"obra_id";
     data.alocacoes=data.alocacoes.filter(a=>a[key]!==id);
   }
+  if(table==="obras") data.lancamentos=(data.lancamentos||[]).filter(l=>l.obra_id!==id);
   if(!supabaseClient || !currentUser) saveLocal();
   else await loadHistorico();
 }
@@ -635,16 +738,110 @@ function renderHistorico(){
       <p>Assim que alguém criar, editar ou excluir algo, aparece aqui com nome e horário.</p></div>`; return;
   }
   const ACAO={insert:"➕ criou",update:"✏️ editou",delete:"🗑️ excluiu"};
-  const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"alocação",equipe_membros:"acesso da equipe",bloqueios:"bloqueio de dia"};
+  const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"alocação",equipe_membros:"acesso da equipe",bloqueios:"bloqueio de dia",lancamentos:"lançamento",categorias_financeiras:"categoria"};
   el.innerHTML=`<div style="padding:8px 16px 16px">${historico.map(h=>{
     const dados=h.dados_novos||h.dados_anteriores||{};
-    const nome=dados.nome||dados.member_email||dados.motivo||"";
+    const nome=h.tabela==="lancamentos"
+      ? `${dados.tipo==="entrada"?"Entrada":"Saída"} · ${dados.categoria||""} · ${money(dados.valor)}${dados.descricao?" · "+dados.descricao:""}`
+      : (dados.nome||dados.member_email||dados.motivo||"");
     const quando=new Date(h.created_at).toLocaleString("pt-BR");
     return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:11px 4px;border-bottom:1px solid var(--line)">
       <span style="min-width:190px;color:var(--muted);font-size:13.5px">${esc(quando)}</span>
       <span><strong>${esc(h.usuario_email||"usuário")}</strong> ${esc(ACAO[h.acao]||h.acao)}
       ${esc(TABELA[h.tabela]||h.tabela)}${nome?` — <strong>${esc(nome)}</strong>`:""}</span></div>`;
   }).join("")}</div>`;
+}
+
+/* ---------- Entradas e saídas por obra (inclui Overhead) ---------- */
+function openFinanceiro(obraId){
+  const o=obra(obraId);
+  if(!o){ alert("Obra não encontrada. Recarregue a página."); return; }
+  if(supabaseClient && currentUser && migrationPendingFinanceiro){
+    openModal(`<h2>💰 Entradas e saídas — ${esc(o.nome)}</h2>
+    <p class="sub">Falta ativar o financeiro no banco de dados: rode o arquivo
+    <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code> no SQL Editor do Supabase
+    e recarregue a página. Depois disso, entradas, saídas, categorias novas e hora extra ficam disponíveis.</p>
+    <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Entendi</button></div>`);
+    return;
+  }
+  let tipo=isOverhead(o)?"saida":"entrada";
+  const fin=financeTotals(obraId);
+  const list=(data.lancamentos||[]).filter(l=>l.obra_id===obraId)
+    .sort((x,y)=>y.data.localeCompare(x.data) || String(y.created_at||"").localeCompare(String(x.created_at||"")));
+  openModal(`<h2>💰 Entradas e saídas — ${esc(o.nome)}</h2>
+  <p class="sub">${isOverhead(o)
+    ? "Custos diretos da empresa lançados no projeto Overhead."
+    : "Lance o dinheiro que entra e sai desta obra, em US$."}
+  Excluir um lançamento apaga o dado, mas <strong>quem criou e quem apagou fica no Histórico</strong>.</p>
+  <div class="fin-summary">
+    <div><b class="money-in">${money(fin.entradas)}</b><span>Entradas</span></div>
+    <div><b class="money-out">${money(fin.saidas)}</b><span>Saídas</span></div>
+    <div><b class="${fin.saldo<0?"money-out":"money-in"}">${money(fin.saldo)}</b><span>Saldo</span></div>
+  </div>
+  <form id="finForm"><div class="form">
+    <div class="field full"><label>Tipo do lançamento</label>
+      <div class="toggle-row">
+        <button class="toggle-btn" id="finTipoEntrada" type="button">⬆️ Entrada</button>
+        <button class="toggle-btn" id="finTipoSaida" type="button">⬇️ Saída</button>
+      </div></div>
+    <div class="field"><label for="f_categoria">Categoria *</label>
+      <select id="f_categoria" name="categoria" required></select></div>
+    ${field("Nova categoria (opcional)","nova_categoria","","text",'placeholder="Preencha para cadastrar outra"')}
+    ${field("Data *","data",iso(new Date()),"date","required")}
+    <div class="field"><label for="f_valor">Valor (US$) *</label>
+      <input id="f_valor" name="valor" type="number" min="0.01" step="0.01" required placeholder="0.00"></div>
+    <div class="field full"><label for="f_descricao">Descrição</label>
+      <input id="f_descricao" name="descricao" placeholder="Ex.: diária do Carlos, material, recebimento do cliente…"></div>
+  </div>
+  <div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Fechar</button>
+    <button class="btn primary" type="submit">Lançar</button></div></form>
+  <div class="fin-list">
+    ${list.length?list.map(l=>`<div class="fin-row">
+      <div class="grow"><strong>${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
+        <small>${fmt(l.data)} · ${l.tipo==="entrada"?"Entrada":"Saída"}${l.criado_por_email?" · lançado por "+esc(l.criado_por_email):""}</small></div>
+      <span class="valor ${l.tipo==="entrada"?"money-in":"money-out"}">${l.tipo==="entrada"?"+":"−"} ${money(l.valor)}</span>
+      <button class="btn small danger" type="button" title="Excluir lançamento (fica no Histórico quem apagou)"
+        onclick="deleteLancamento('${l.id}','${obraId}')">Excluir</button>
+    </div>`).join(""):'<p class="hint" style="padding:12px 2px">Nenhum lançamento ainda nesta obra.</p>'}
+  </div>`);
+  const paintTipo=()=>{
+    $("#finTipoEntrada").className="toggle-btn"+(tipo==="entrada"?" active-entrada":"");
+    $("#finTipoSaida").className="toggle-btn"+(tipo==="saida"?" active-saida":"");
+    $("#f_categoria").innerHTML=categoriasPara(tipo)
+      .map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join("");
+  };
+  $("#finTipoEntrada").onclick=()=>{ tipo="entrada"; paintTipo(); };
+  $("#finTipoSaida").onclick=()=>{ tipo="saida"; paintTipo(); };
+  paintTipo();
+  $("#finForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    const valor=Number(v.valor);
+    if(!v.data){ alert("Escolha a data do lançamento."); return; }
+    if(!valor || valor<=0){ alert("Informe um valor em US$ maior que zero."); return; }
+    const nova=(v.nova_categoria||"").trim();
+    const categoria=nova||v.categoria;
+    if(!categoria){ alert("Escolha ou cadastre uma categoria."); return; }
+    try{
+      if(nova && !categoriasPara(tipo).some(c=>c.toLowerCase()===nova.toLowerCase())){
+        await persist("categorias_financeiras",{id:uid(),tipo,nome:nova});
+      }
+      await persist("lancamentos",{id:uid(),obra_id:obraId,tipo,categoria,
+        data:v.data,valor:Math.round(valor*100)/100,descricao:(v.descricao||"").trim()});
+      render(); openFinanceiro(obraId);
+      notice(`${tipo==="entrada"?"Entrada":"Saída"} de <strong>${money(valor)}</strong> lançada em ${esc(o.nome)} (${esc(categoria)}).`,"ok");
+    }catch(err){ alert("Erro ao lançar: "+(err.message||err)); }
+  };
+}
+async function deleteLancamento(id,obraId){
+  const l=(data.lancamentos||[]).find(x=>x.id===id);
+  if(!l) return;
+  if(!confirm(`Excluir este lançamento?\n\n${l.tipo==="entrada"?"Entrada":"Saída"} · ${l.categoria} · ${money(l.valor)} · ${fmt(l.data)}${l.descricao?"\n"+l.descricao:""}\n\nO dado sai da lista, mas quem criou e quem apagou continua no Histórico.`)) return;
+  try{
+    await removeRecord("lancamentos",id);
+    render(); openFinanceiro(obraId);
+    notice("Lançamento excluído. O registro de quem criou e de quem apagou ficou no <strong>Histórico</strong>.","ok");
+  }catch(err){ alert("Erro ao excluir: "+(err.message||err)); }
 }
 
 /* ---------- Formulários ---------- */
@@ -680,7 +877,7 @@ function openPessoaForm(id=null){
   };
 }
 
-function openObraForm(id=null){
+function openObraForm(id=null,hooks=null){
   const today=iso(new Date());
   const o=id?obra(id):{nome:"",cliente:"",endereco:"",cidade:"",data_inicio:today,data_fim:iso(addDays(new Date(),14)),
     status:"planejada",cor:COLORS[data.obras.length%COLORS.length],observacoes:""};
@@ -701,48 +898,60 @@ function openObraForm(id=null){
     <div class="field full"><label for="f_observacoes">Observações</label>
       <textarea id="f_observacoes" name="observacoes" placeholder="Escopo, materiais, observações do cliente…">${esc(o.observacoes||"")}</textarea></div>
   </div><div class="modal-actions">
-    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn" type="button" id="obraCancelBtn">Cancelar</button>
     <button class="btn primary" type="submit">Salvar obra</button></div></form>`);
+  $("#obraCancelBtn").onclick=()=>{ if(hooks?.onCancel) hooks.onCancel(); else closeModal(); };
   $("#obraForm").onsubmit=async e=>{
     e.preventDefault(); const v=formData(e.target);
     if(v.data_fim<v.data_inicio){ alert("A data de término não pode ser antes do início."); return; }
     try{
-      await persist("obras",{id:id||uid(),nome:v.nome.trim(),cliente:v.cliente.trim(),endereco:v.endereco.trim(),
+      const saved=await persist("obras",{id:id||uid(),nome:v.nome.trim(),cliente:v.cliente.trim(),endereco:v.endereco.trim(),
         cidade:v.cidade.trim(),data_inicio:v.data_inicio,data_fim:v.data_fim,status:v.status,cor:v.cor,
         observacoes:v.observacoes.trim()});
-      closeModal(); notice("Obra salva.","ok"); render();
+      render();
+      if(hooks?.onSaved){ hooks.onSaved(saved); notice(`Obra <strong>${esc(saved.nome)}</strong> criada e já selecionada.`,"ok"); }
+      else { closeModal(); notice("Obra salva.","ok"); }
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
   };
 }
 
-function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
+function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null){
   if(!data.pessoas.length){ alert("Cadastre uma pessoa primeiro."); openPessoaForm(); return; }
-  if(!data.obras.length){ alert("Cadastre uma obra primeiro."); openObraForm(); return; }
+  if(!data.obras.length){
+    alert("Cadastre uma obra primeiro.");
+    openObraForm(null,{onSaved:saved=>openAllocForm(id,pessoaId,dayIso,saved.id,preset)});
+    return;
+  }
   const a=id?data.alocacoes.find(x=>x.id===id):null;
-  const start=a?.data_inicio||dayIso||iso(new Date());
-  const end=a?.data_fim||dayIso||start;
-  const selPessoa=a?.pessoa_id||pessoaId||data.pessoas[0].id;
-  const selObra=a?.obra_id||obraId||data.obras[0].id;
+  const start=preset?.data_inicio||a?.data_inicio||dayIso||iso(new Date());
+  const end=preset?.data_fim||a?.data_fim||dayIso||start;
+  const selPessoa=preset?.pessoa_id||a?.pessoa_id||pessoaId||data.pessoas[0].id;
+  const selObra=preset?.obra_id||obraId||a?.obra_id||data.obras[0].id;
   const clickedDay=a && dayIso && dayIso>=a.data_inicio && dayIso<=a.data_fim ? dayIso : a?.data_inicio;
+  allocFormContext={id,clickedDay};
   openModal(`<h2>${id?"Editar alocação":"Alocar pessoa em uma obra"}</h2>
-  <p class="sub">Escolha quem vai, para qual obra, em quais dias e em que horário. Sem horário = dia todo. Manhã numa obra e tarde noutra <strong>não</strong> gera conflito — ex.: Canton até ao meio-dia e depois Hilton.</p>
+  <p class="sub">Escolha quem vai, para qual obra, em quais dias e em que horário. Sem horário = dia todo. Manhã numa obra e tarde noutra <strong>não</strong> gera conflito — ex.: Canton das 07:00 às 11:00 e depois Hilton das 11:00 às 15:00.</p>
   <form id="allocForm"><div class="form">
     <div class="field"><label for="f_pessoa_id">Pessoa *</label><select id="f_pessoa_id" name="pessoa_id" required>
       ${data.pessoas.filter(p=>p.ativo!==false).map(p=>`<option value="${p.id}" ${p.id===selPessoa?"selected":""}>${esc(p.nome)}${p.funcao?" — "+esc(p.funcao):""}</option>`).join("")}
     </select></div>
     <div class="field"><label for="f_obra_id">Obra *</label><select id="f_obra_id" name="obra_id" required>
       ${data.obras.map(o=>`<option value="${o.id}" ${o.id===selObra?"selected":""}>${esc(o.nome)} (${fmt(o.data_inicio)} → ${fmt(o.data_fim)})</option>`).join("")}
-    </select></div>
+    </select>
+      <button class="btn small" type="button" onclick="createObraFromAlloc()">+ Nova obra</button></div>
     ${field("Primeiro dia *","data_inicio",start,"date","required")}
     ${field("Último dia *","data_fim",end,"date","required")}
-    ${field("Hora de início","hora_inicio",(a?.hora_inicio||"").slice(0,5),"time")}
-    ${field("Hora de fim","hora_fim",(a?.hora_fim||"").slice(0,5),"time")}
+    ${field("Hora de início","hora_inicio",(preset?.hora_inicio??a?.hora_inicio??"").slice(0,5),"time")}
+    ${field("Hora de fim","hora_fim",(preset?.hora_fim??a?.hora_fim??"").slice(0,5),"time")}
     <div class="field full"><span class="hint">Atalhos:
-      <button class="btn small" type="button" onclick="setAllocTime('07:00','12:00')">🌅 Manhã 07:00–12:00</button>
-      <button class="btn small" type="button" onclick="setAllocTime('13:00','17:00')">🌇 Tarde 13:00–17:00</button>
+      <button class="btn small" type="button" onclick="setAllocTime('07:00','11:00')">🌅 Manhã 07:00–11:00</button>
+      <button class="btn small" type="button" onclick="setAllocTime('11:00','15:00')">🌇 Tarde 11:00–15:00</button>
       <button class="btn small" type="button" onclick="setAllocTime('','')">Dia todo</button></span></div>
+    <div class="field"><label for="f_hora_extra">Hora extra</label>
+      <select id="f_hora_extra" name="hora_extra">${horaExtraOptions(preset?.hora_extra??a?.hora_extra??0)}</select>
+      <span class="hint">Se a hora extra foi só num dia de um período longo, use “Alterar só um dia”.</span></div>
     <div class="field full"><label for="f_observacoes">Observações</label>
-      <textarea id="f_observacoes" name="observacoes" placeholder="Tarefa da pessoa nesses dias…">${esc(a?.observacoes||"")}</textarea></div>
+      <textarea id="f_observacoes" name="observacoes" placeholder="Tarefa da pessoa nesses dias…">${esc(preset?.observacoes??a?.observacoes??"")}</textarea></div>
   </div>
   <div id="allocWarning" class="hint" style="margin-top:12px"></div>
   <div class="modal-actions">
@@ -788,10 +997,14 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null){
     if(migrationPendingBloqueios && v.hora_inicio){
       alert("Para salvar horários, rode primeiro o arquivo supabase/atualizacao-bloqueios-e-horarios.sql no SQL Editor do Supabase."); return;
     }
+    if(migrationPendingFinanceiro && Number(v.hora_extra||0)>0){
+      alert("Para salvar hora extra, rode primeiro o arquivo supabase/atualizacao-financeiro-e-hora-extra.sql no SQL Editor do Supabase."); return;
+    }
     try{
       const rec={id:id||uid(),pessoa_id:v.pessoa_id,obra_id:v.obra_id,
         data_inicio:v.data_inicio,data_fim:v.data_fim,observacoes:v.observacoes.trim()};
       if(!migrationPendingBloqueios){ rec.hora_inicio=v.hora_inicio||null; rec.hora_fim=v.hora_fim||null; }
+      if(!migrationPendingFinanceiro) rec.hora_extra=Number(v.hora_extra||0);
       await persist("alocacoes",rec);
       closeModal(); notice("Alocação salva na agenda.","ok"); render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
@@ -802,6 +1015,15 @@ function setAllocTime(inicio,fim){
   const i=$("#f_hora_inicio"), f=$("#f_hora_fim");
   if(i) i.value=inicio; if(f) f.value=fim;
   $("#allocForm")?.dispatchEvent(new Event("input",{bubbles:true}));
+}
+function createObraFromAlloc(){
+  const form=$("#allocForm"); if(!form) return;
+  const snapshot=formData(form);
+  const ctx=allocFormContext||{};
+  openObraForm(null,{
+    onSaved:saved=>openAllocForm(ctx.id||null,null,ctx.clickedDay||null,saved.id,{...snapshot,obra_id:saved.id}),
+    onCancel:()=>openAllocForm(ctx.id||null,null,ctx.clickedDay||null,snapshot.obra_id,snapshot)
+  });
 }
 
 /* ---------- Exceção de um dia dentro de uma alocação longa ----------
@@ -822,16 +1044,20 @@ function allocClean(a,overrides={}){
     rec.hora_inicio="hora_inicio" in overrides ? overrides.hora_inicio : (a.hora_inicio||null);
     rec.hora_fim="hora_fim" in overrides ? overrides.hora_fim : (a.hora_fim||null);
   }
+  if(!migrationPendingFinanceiro){
+    rec.hora_extra="hora_extra" in overrides ? Number(overrides.hora_extra||0) : Number(a.hora_extra||0);
+  }
   return rec;
 }
 function planAllocException(a,day,parts){
   const before=day>a.data_inicio
-    ? allocClean(a,{id:a.id,data_inicio:a.data_inicio,data_fim:addDaysIso(day,-1)}) : null;
+    ? allocClean(a,{id:a.id,data_inicio:a.data_inicio,data_fim:addDaysIso(day,-1),hora_extra:0}) : null;
   const after=day<a.data_fim
-    ? allocClean(a,{id:uid(),data_inicio:addDaysIso(day,1),data_fim:a.data_fim}) : null;
+    ? allocClean(a,{id:uid(),data_inicio:addDaysIso(day,1),data_fim:a.data_fim,hora_extra:0}) : null;
   const partRecs=parts.map(part=>allocClean(a,{
     id:uid(),obra_id:part.obra_id,data_inicio:day,data_fim:day,
-    hora_inicio:part.hora_inicio,hora_fim:part.hora_fim,observacoes:part.observacoes
+    hora_inicio:part.hora_inicio,hora_fim:part.hora_fim,
+    hora_extra:Number(part.hora_extra||0),observacoes:part.observacoes
   }));
   // A primeira escrita encolhe a alocação original para um trecho que não
   // sobrepõe as partes novas, para a trava do banco não recusar a divisão.
@@ -839,15 +1065,16 @@ function planAllocException(a,day,parts){
   if(after) return {before,after,firstUpdate:{...after,id:a.id},inserts:partRecs};
   return {before,after,firstUpdate:{...partRecs[0],id:a.id},inserts:partRecs.slice(1)};
 }
-function openAllocExceptionForm(id,dayIso=null){
+function openAllocExceptionForm(id,dayIso=null,preset=null){
   const a=data.alocacoes.find(x=>x.id===id);
   if(!a){ alert("Alocação não encontrada. Recarregue a página."); return; }
   const p=pessoa(a.pessoa_id), o=obra(a.obra_id);
-  const day=dayIso && dayIso>=a.data_inicio && dayIso<=a.data_fim ? dayIso : a.data_inicio;
+  const day=preset?.dia || (dayIso && dayIso>=a.data_inicio && dayIso<=a.data_fim ? dayIso : a.data_inicio);
+  exceptionFormContext={id,day};
   const otherObra=data.obras.find(x=>x.id!==a.obra_id);
-  const firstStart=(a.hora_inicio||"07:00").slice(0,5);
-  let firstEnd=a.hora_fim && a.hora_fim.slice(0,5)<="12:00" ? a.hora_fim.slice(0,5) : "12:00";
-  if(firstEnd<=firstStart) firstEnd="12:00";
+  const firstStart=(preset?.inicio1??a.hora_inicio??"07:00").slice(0,5);
+  let firstEnd=preset?.fim1 || (a.hora_fim && a.hora_fim.slice(0,5)<="11:00" ? a.hora_fim.slice(0,5) : "11:00");
+  if(firstEnd<=firstStart) firstEnd="11:00";
   const obraOptions=sel=>data.obras.map(x=>
     `<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.nome)}</option>`).join("");
   openModal(`<h2>✂️ Alterar só um dia</h2>
@@ -858,17 +1085,22 @@ function openAllocExceptionForm(id,dayIso=null){
   <form id="allocExceptionForm"><div class="form">
     ${field("Dia da exceção *","dia",day,"date",`required min="${a.data_inicio}" max="${a.data_fim}"`)}
     <div class="field"><label for="f_obra1">Primeira parte — obra *</label>
-      <select id="f_obra1" name="obra1" required>${obraOptions(a.obra_id)}</select></div>
+      <select id="f_obra1" name="obra1" required>${obraOptions(preset?.obra1||a.obra_id)}</select>
+      <button class="btn small" type="button" onclick="createObraFromException('obra1')">+ Nova obra</button></div>
     ${field("Primeira parte — início","inicio1",firstStart,"time")}
     ${field("Primeira parte — fim","fim1",firstEnd,"time")}
     <div class="field full"><label class="check">
-      <input type="checkbox" name="incluir2" checked> Segunda parte do dia (outra obra, ex.: à tarde)</label></div>
+      <input type="checkbox" name="incluir2" ${preset && !preset.incluir2?"":"checked"}> Segunda parte do dia (outra obra, ex.: à tarde)</label></div>
     <div class="field"><label for="f_obra2">Segunda parte — obra</label>
-      <select id="f_obra2" name="obra2">${obraOptions(otherObra?.id||a.obra_id)}</select></div>
-    ${field("Segunda parte — início","inicio2","13:00","time")}
-    ${field("Segunda parte — fim","fim2","17:00","time")}
+      <select id="f_obra2" name="obra2">${obraOptions(preset?.obra2||otherObra?.id||a.obra_id)}</select>
+      <button class="btn small" type="button" onclick="createObraFromException('obra2')">+ Nova obra</button></div>
+    ${field("Segunda parte — início","inicio2",preset?.inicio2||"11:00","time")}
+    ${field("Segunda parte — fim","fim2",preset?.fim2||"15:00","time")}
+    <div class="field"><label for="f_hora_extra_dia">Hora extra nesse dia</label>
+      <select id="f_hora_extra_dia" name="hora_extra_dia">${horaExtraOptions(preset?.hora_extra_dia??a.hora_extra??0)}</select>
+      <span class="hint">Ex.: trabalhou o dia normal e fez 1h a mais — escolha aqui.</span></div>
     <div class="field full"><label for="f_obs_excecao">Observações desse dia</label>
-      <textarea id="f_obs_excecao" name="obs_excecao" placeholder="Ex.: só nesse dia vai à tarde para a outra obra…">${esc(a.observacoes||"")}</textarea>
+      <textarea id="f_obs_excecao" name="obs_excecao" placeholder="Ex.: só nesse dia vai à tarde para a outra obra…">${esc(preset?.obs_excecao??a.observacoes??"")}</textarea>
       <span class="hint">Sem horário numa parte = dia todo (aí não cabe segunda parte).</span></div>
   </div>
   <div class="modal-actions">
@@ -891,10 +1123,13 @@ function openAllocExceptionForm(id,dayIso=null){
       }
     }
     if(rawParts.length===2 && timesOverlap(rawParts[0],rawParts[1])){
-      alert("As duas partes do dia se sobrepõem. Ajuste os horários — ex.: manhã 07:00–12:00 e tarde 13:00–17:00."); return;
+      alert("As duas partes do dia se sobrepõem. Ajuste os horários — ex.: manhã 07:00–11:00 e tarde 11:00–15:00."); return;
     }
     if(migrationPendingBloqueios && rawParts.some(part=>part.hora_inicio)){
       alert("Para salvar horários, rode primeiro o arquivo supabase/atualizacao-bloqueios-e-horarios.sql no SQL Editor do Supabase."); return;
+    }
+    if(migrationPendingFinanceiro && Number(v.hora_extra_dia||0)>0){
+      alert("Para salvar hora extra, rode primeiro o arquivo supabase/atualizacao-financeiro-e-hora-extra.sql no SQL Editor do Supabase."); return;
     }
     const clash=data.alocacoes.filter(x=>x.id!==a.id && x.pessoa_id===a.pessoa_id &&
       x.data_inicio<=dia && x.data_fim>=dia && rawParts.some(part=>timesOverlap(x,part)));
@@ -903,12 +1138,15 @@ function openAllocExceptionForm(id,dayIso=null){
         clash.map(x=>`${obra(x.obra_id)?.nome||"outra obra"} (${timeLabel(x)})`).join(", ")+
         `. Ajuste os horários ou edite aquela alocação.`); return;
     }
-    const parts=rawParts.map(part=>({...part,observacoes:(v.obs_excecao||"").trim()}));
+    const parts=rawParts.map((part,i)=>({...part,
+      hora_extra:i===0?Number(v.hora_extra_dia||0):0,
+      observacoes:(v.obs_excecao||"").trim()}));
     const plan=planAllocException(a,dia,parts);
     const kept=[];
     if(plan.before) kept.push(`${fmt(plan.before.data_inicio)} → ${fmt(plan.before.data_fim)}`);
     if(plan.after) kept.push(`${fmt(plan.after.data_inicio)} → ${fmt(plan.after.data_fim)}`);
-    const dayDesc=parts.map(part=>`${obra(part.obra_id)?.nome||"obra"} (${timeLabel(part)})`).join(" + ");
+    const dayDesc=parts.map(part=>`${obra(part.obra_id)?.nome||"obra"} (${timeLabel(part)})`).join(" + ")+
+      (Number(v.hora_extra_dia||0)?` · ⏱️ ${horaExtraLabel(v.hora_extra_dia)}`:"");
     if(!confirm(`Alterar só o dia ${fmt(dia)}?\n\nNesse dia: ${dayDesc}.\n`+
       (kept.length?`Os demais dias (${kept.join(" e ")}) continuam em ${o?.nome||"obra atual"} (${timeLabel(a)}), sem alteração.`:"")))
       return;
@@ -933,6 +1171,16 @@ function openAllocExceptionForm(id,dayIso=null){
       render();
     }
   };
+}
+
+function createObraFromException(targetField){
+  const form=$("#allocExceptionForm"); if(!form) return;
+  const snapshot={...formData(form),incluir2:!!form.querySelector('[name="incluir2"]')?.checked};
+  const ctx=exceptionFormContext||{};
+  openObraForm(null,{
+    onSaved:saved=>openAllocExceptionForm(ctx.id,ctx.day,{...snapshot,[targetField]:saved.id}),
+    onCancel:()=>openAllocExceptionForm(ctx.id,ctx.day,snapshot)
+  });
 }
 
 /* ---------- Bloqueio de dia (holiday, folga...) ---------- */
@@ -987,10 +1235,11 @@ function exportWeekExcel(){
       rows.push({
         "Data":fmt(dayIso),
         "Obra":o.nome,
-        "Pessoas na obra":sorted.map(a=>`${pessoa(a.pessoa_id)?.nome||"?"} (${timeLabel(a)})`).join("; "),
+        "Pessoas na obra":sorted.map(a=>`${pessoa(a.pessoa_id)?.nome||"?"} (${timeLabel(a)}${Number(a.hora_extra||0)?", "+horaExtraLabel(a.hora_extra):""})`).join("; "),
         "Início da obra":fmt(o.data_inicio),
         "Fim da obra":fmt(o.data_fim),
-        "Horários de trabalho":[...new Set(sorted.map(timeLabel))].join("; ")
+        "Horários de trabalho":[...new Set(sorted.map(timeLabel))].join("; "),
+        "Horas extras":sorted.reduce((s,a)=>s+Number(a.hora_extra||0),0)||""
       });
     });
     (data.bloqueios||[]).filter(b=>b.data_inicio<=dayIso && b.data_fim>=dayIso).forEach(b=>{
@@ -1000,7 +1249,8 @@ function exportWeekExcel(){
         "Pessoas na obra":b.pessoa_id?(pessoa(b.pessoa_id)?.nome||"?"):"Todos",
         "Início da obra":fmt(b.data_inicio),
         "Fim da obra":fmt(b.data_fim),
-        "Horários de trabalho":"Bloqueado por "+(b.criado_por_email||"equipe")
+        "Horários de trabalho":"Bloqueado por "+(b.criado_por_email||"equipe"),
+        "Horas extras":""
       });
     });
   });
@@ -1009,7 +1259,7 @@ function exportWeekExcel(){
   const filename=`semana-${iso(days[0])}-a-${iso(days[days.length-1])}.xlsx`;
   if(window.XLSX){
     const ws=XLSX.utils.json_to_sheet(rows);
-    ws["!cols"]=[{wch:12},{wch:34},{wch:52},{wch:15},{wch:15},{wch:30}];
+    ws["!cols"]=[{wch:12},{wch:34},{wch:52},{wch:15},{wch:15},{wch:30},{wch:13}];
     const wb=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb,ws,"Semana");
     XLSX.writeFile(wb,filename);

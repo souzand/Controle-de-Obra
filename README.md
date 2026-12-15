@@ -23,7 +23,9 @@ controle-de-obra/
 ├── index.html          # o aplicativo inteiro (HTML + CSS + JavaScript)
 ├── supabase/
 │   ├── schema.sql      # banco completo (tabelas, RLS, equipe e histórico)
-│   └── compartilhamento-e-historico.sql  # atualização p/ bancos já criados
+│   ├── compartilhamento-e-historico.sql  # atualização p/ bancos já criados
+│   ├── atualizacao-bloqueios-e-horarios.sql
+│   └── atualizacao-financeiro-e-hora-extra.sql
 └── README.md
 ```
 
@@ -103,10 +105,20 @@ Uma alocação pode ser mais curta que a obra (ex.: a pessoa só vai de quarta a
   ou para uma pessoa (folga, falta, férias), com motivo/descrição. Na
   agenda aparece quem bloqueou; bloqueios entram no Histórico.
 - **Horários na alocação**: hora de início/fim opcionais (sem horário =
-  dia todo). Manhã numa obra e tarde noutra não gera conflito; só
+  dia todo), com atalhos **Manhã 07:00–11:00** e **Tarde 11:00–15:00**.
+  Manhã numa obra e tarde noutra não gera conflito; só
   horários sobrepostos **não salvam** — a mesma pessoa não pode ser
   alocada duas vezes no mesmo horário, nem na mesma obra (trava no app
   e no banco de dados).
+- **⏱️ Hora extra**: lista suspensa na alocação (0, 30min, 1h, 1h30…)
+  para registrar depois, ex.: trabalhou o dia normal ontem e fez 1h a
+  mais. Em período longo, use "Alterar só um dia" para a hora extra
+  ficar só naquele dia. Aparece na agenda e na coluna "Horas extras"
+  do Excel.
+- **+ Nova obra na alocação**: dentro da janela de alocar/editar (e na
+  exceção de um dia) dá para criar a obra na hora; ao salvar, volta
+  para a alocação com a obra nova já selecionada, sem perder o que já
+  estava preenchido.
 - **✂️ Alterar só um dia**: clicando numa alocação longa (ex.: dia 11 ao
   20) e em "Alterar só um dia", dá para dividir um único dia (ex.: dia
   15 de manhã na obra atual e à tarde em outra) sem mexer nos demais
@@ -118,3 +130,23 @@ Uma alocação pode ser mais curta que a obra (ex.: a pessoa só vai de quarta a
 
 Para ativar bloqueio/horários num banco já existente, rode
 `supabase/atualizacao-bloqueios-e-horarios.sql` no SQL Editor do Supabase.
+
+## Entradas, saídas e projeto Overhead
+
+- **🏢 Projeto Overhead**: botão em Obras cria o projeto "Overhead" para
+  lançar os custos diretos da empresa, separados das obras de cliente.
+- **💰 Entradas e saídas** em cada obra: botão de **Entrada** ou
+  **Saída**, categoria, data, valor em **US$** e descrição. O cartão da
+  obra mostra entradas, saídas e saldo.
+- **Categorias padrão** (as da planilha da Innova): Entrada — Receita do
+  Trabalho, Anteriores - Entrada/Despesa, Outros. Saída — Mão de Obra,
+  Materiais, Combustível, Runner, Alimentação, Drywall, Salário dono,
+  Custos administrativos, Subcontratados, Ferramentas, Troca de óleo,
+  Licenças e Taxas, Juros, Erro/Correção, Anteriores -
+  Entrada/Despesa, Outros. Dá para **cadastrar novas categorias** no
+  próprio lançamento (campo "Nova categoria").
+- **Excluir lançamento**: apaga o dado para não pesar, mas **quem criou
+  e quem apagou fica no Histórico**, com categoria, valor e descrição.
+
+Para ativar financeiro/hora extra num banco já existente, rode
+`supabase/atualizacao-financeiro-e-hora-extra.sql` no SQL Editor do Supabase.
