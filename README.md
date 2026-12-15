@@ -131,39 +131,46 @@ Uma alocação pode ser mais curta que a obra (ex.: a pessoa só vai de quarta a
 Para ativar bloqueio/horários num banco já existente, rode
 `supabase/atualizacao-bloqueios-e-horarios.sql` no SQL Editor do Supabase.
 
-## Entradas, saídas e projeto Overhead
+## Movimentação (entradas e saídas)
 
-- **🏢 Projeto Overhead**: projeto fixo no topo de Obras, **sem
-  validade**, só para lançar os custos diretos da empresa. Não aparece
-  como obra selecionável nem para alocar pessoas — só tem entradas e
-  saídas.
-- **💰 Entradas e saídas** em cada obra (e no Overhead): botões de
-  **Entrada** ou **Saída**, botões de **categoria**, data, valor em
-  **US$**, descrição e **comprovante opcional** — botão
-  **📎 Enviar foto ou PDF**. A foto é reduzida/comprimida no próprio
-  aparelho antes de enviar (JPEG até 1600px, ~400 KB); o PDF é
-  recompactado quando dá e aceito até 5 MB. Na lista, **📎 Ver** abre
-  o arquivo e **⬇️ Baixar** faz o download. Os arquivos ficam numa
-  pasta privada do Supabase Storage: só quem tem acesso à equipe vê e
-  baixa; só dono/admin/editor envia ou apaga. O cartão da obra mostra
-  entradas, saídas e saldo.
-- **Categorias padrão** (as da planilha da Innova): Entrada — Receita do
-  Trabalho, Anteriores - Entrada/Despesa, Outros. Saída — Receita do
-  Trabalho, Mão de Obra,
-  Materiais, Combustível, Runner, Alimentação, Drywall, Salário dono,
-  Custos administrativos, Subcontratados, Ferramentas, Troca de óleo,
-  Licenças e Taxas, Juros, Erro/Correção, Anteriores -
-  Entrada/Despesa, Outros. Dá para **cadastrar novas categorias** no
-  próprio lançamento (campo "Nova categoria").
-- **Excluir lançamento**: apaga o dado **e o arquivo junto** para
-  liberar espaço, mas **quem criou e quem apagou fica no Histórico**,
-  com categoria, valor, descrição e nome do arquivo (o arquivo em si
-  some). Excluir uma obra também apaga os arquivos dos lançamentos
-  dela.
+- **💰 Aba Movimentação** na tela principal: lista de todos os
+  registros (Overhead + todas as obras), do mais recente para o mais
+  antigo, com filtro por obra/Overhead, filtro por entrada/saída,
+  busca e contadores de entradas, saídas e registros. Mostra 100
+  registros por vez ("Mostrar mais") para a tela não pesar. A aba
+  **Obras não tem mais entrada/saída** nem o cartão do Overhead.
+- **+ Novo lançamento** abre a janela com: botões **Entrada** e
+  **Saída**; menu suspenso **Overhead ou obra** (toda obra nova
+  aparece lá; o Overhead é criado sozinho se ainda não existir);
+  menu suspenso de **categoria** com botão extra
+  **+ Nova categoria**; **upload de foto ou PDF**; **descrição**; e
+  botão **Salvar**. **Sem campo de valor** e sem campo de data — a
+  data é a do dia do lançamento.
+- **Categorias** (lista única para entrada e saída, grafia
+  corrigida): Receita do Trabalho, Materiais, Mão de Obra,
+  Dumpster / Descarte, Aluguel de Equipamento, Combustível,
+  Transporte, Ferramentas, Licenças e Taxas, SubContratados,
+  Seguro - Mão de obra, Alimentação, Outros, Pedágio / EZPass,
+  Salário dono, Troca de Óleo, Manutenção, Hospedagem, Impostos,
+  Aluguel (warehouse), Drywall, Terceirização, Runner, Juros,
+  Custos administrativos, Erro/Correção,
+  Anteriores - Entrada/Despesa. Categoria nova cadastrada pelo
+  botão extra fica salva e aparece no menu.
+- **Comprovante**: a foto é reduzida/comprimida no próprio aparelho
+  antes de enviar (JPEG até 1600px, ~400 KB); o PDF é recompactado
+  quando dá e aceito até 5 MB. Na lista, **📎 Ver** abre o arquivo e
+  **⬇️ Baixar** faz o download. Os arquivos ficam numa pasta privada
+  do Supabase Storage: só quem tem acesso à equipe vê e baixa; só
+  dono/admin/editor envia ou apaga.
+- **Editar** em cada registro abre a mesma janela preenchida (dá
+  para trocar ou remover o arquivo; o antigo é apagado do banco).
+- **Excluir** em cada registro: apaga o registro **e o arquivo
+  junto** para liberar espaço — sobra só o texto no **Histórico**,
+  com quem salvou, modificou e excluiu. Excluir uma obra também
+  apaga os arquivos dos lançamentos dela.
 
-Para ativar financeiro/hora extra num banco já existente, rode
+Para ativar a Movimentação/hora extra num banco já existente, rode
 `supabase/atualizacao-financeiro-e-hora-extra.sql` no SQL Editor do
-Supabase. Para ativar o upload de foto/PDF, rode também
-`supabase/atualizacao-upload-lancamentos.sql` (cria as colunas do
-arquivo e a pasta privada `lancamentos` no Storage, com as
-permissões da equipe).
+Supabase. Para o upload de foto/PDF, rode também
+`supabase/atualizacao-upload-lancamentos.sql`. E para salvar sem
+campo de valor, rode `supabase/atualizacao-movimentacao-sem-valor.sql`.

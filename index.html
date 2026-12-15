@@ -118,11 +118,7 @@
   .fin-row .grow{flex:1;min-width:0}
   .fin-row small{display:block;color:var(--muted);margin-top:2px;line-height:1.35}
   .fin-row .valor{font-weight:800;white-space:nowrap}
-  .cat-grid{display:flex;flex-wrap:wrap;gap:7px}
-  .cat-btn{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:7px 12px;font-weight:700;color:var(--muted);font-size:13.5px}
-  .cat-btn.active{border-color:var(--brand);background:#fef3c7;color:var(--brand2)}
   .file-row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
-  .card.overhead{border:2px solid #334155;background:#f8fafc}
   .legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:13px;padding:12px 16px;border-top:1px solid var(--line)}
   footer{max-width:1440px;margin:auto;padding:0 20px 28px;color:var(--muted);font-size:13px;line-height:1.6}
   @media(max-width:640px){main{padding:14px}.form{grid-template-columns:1fr}.week-label{min-width:0;width:100%}.title p{display:none}}
@@ -150,6 +146,7 @@
     <button class="tab active" data-view="semana" type="button">📅 Semana da equipe</button>
     <button class="tab" data-view="obras" type="button">🏠 Obras</button>
     <button class="tab" data-view="pessoas" type="button">👷 Pessoas</button>
+    <button class="tab" data-view="movimentacao" type="button">💰 Movimentação</button>
     <button class="tab" data-view="equipe" type="button">🔑 Acesso da equipe</button>
     <button class="tab" data-view="historico" type="button">🕘 Histórico</button>
   </nav>
@@ -212,6 +209,25 @@
       <div id="pessoasList"></div>
     </div>
   </section>
+  <section id="view-movimentacao" style="display:none">
+    <div class="panel">
+      <div class="panel-head">
+        <div><h2>Movimentação</h2>
+        <p>Entradas e saídas do Overhead e de todas as obras, com comprovante em foto ou PDF.</p></div>
+        <div class="spacer"></div>
+        <select id="movFiltroObra" aria-label="Filtrar por obra ou Overhead"></select>
+        <select id="movFiltroTipo" aria-label="Filtrar por tipo">
+          <option value="">Entrada e saída</option>
+          <option value="entrada">Só entradas</option>
+          <option value="saida">Só saídas</option>
+        </select>
+        <input type="search" id="movBusca" placeholder="Buscar categoria ou descrição…">
+        <button class="btn primary" id="newMovBtn" type="button">+ Novo lançamento</button>
+      </div>
+      <div id="movimentacaoList"></div>
+    </div>
+  </section>
+
   <section id="view-equipe" style="display:none">
     <div class="panel">
       <div class="panel-head">
@@ -275,15 +291,19 @@ let migrationPendingFinanceiro = false;
 let migrationPendingUpload = false;
 let allocFormContext = null;      // para voltar à alocação depois de criar obra
 let exceptionFormContext = null;  // idem, na exceção de um dia
-// Categorias padrão (as que o Anderson já usa na planilha da Innova);
-// novas categorias podem ser cadastradas no próprio lançamento.
-const CATEGORIAS_PADRAO = {
-  entrada:["Receita do Trabalho","Anteriores - Entrada/Despesa","Outros"],
-  saida:["Receita do Trabalho","Mão de Obra","Materiais","Combustível","Runner","Alimentação","Drywall",
-    "Salário dono","Custos administrativos","Subcontratados","Ferramentas",
-    "Troca de óleo","Licenças e Taxas","Juros","Erro/Correção",
-    "Anteriores - Entrada/Despesa","Outros"]
-};
+// Categorias da Movimentação: lista única para entrada e saída
+// (lista do Anderson, grafia corrigida). Novas categorias podem ser
+// cadastradas pelo botão extra na janela de lançamento.
+const CATEGORIAS_MOVIMENTACAO = [
+  "Receita do Trabalho","Materiais","Mão de Obra","Dumpster / Descarte",
+  "Aluguel de Equipamento","Combustível","Transporte","Ferramentas",
+  "Licenças e Taxas","SubContratados","Seguro - Mão de obra","Alimentação",
+  "Outros","Pedágio / EZPass","Salário dono","Troca de Óleo","Manutenção",
+  "Hospedagem","Impostos","Aluguel (warehouse)","Drywall","Terceirização",
+  "Runner","Juros","Custos administrativos","Erro/Correção",
+  "Anteriores - Entrada/Despesa"
+];
+let movLimit = 100; // registros exibidos por vez na aba Movimentação
 let weekStart = startOfWeek(new Date());
 let view = "semana";
 let members = [];          // convites/acessos da equipe (equipe_membros)
@@ -333,13 +353,13 @@ function money(v){
   return Number(v||0).toLocaleString("en-US",{style:"currency",currency:"USD"});
 }
 function isOverhead(o){ return (o?.nome||"").trim().toLowerCase()==="overhead"; }
-function categoriasPara(tipo){
+function categoriasMovimentacao(){
   const seen=new Set(), out=[];
   const custom=(data.categorias_financeiras||[])
-    .filter(c=>c.tipo===tipo).map(c=>c.nome).sort((x,y)=>x.localeCompare(y));
-  for(const nome of [...(CATEGORIAS_PADRAO[tipo]||[]),...custom]){
-    const key=nome.trim().toLowerCase();
-    if(nome.trim() && !seen.has(key)){ seen.add(key); out.push(nome.trim()); }
+    .map(c=>c.nome).sort((x,y)=>x.localeCompare(y));
+  for(const nome of [...CATEGORIAS_MOVIMENTACAO,...custom]){
+    const key=String(nome||"").trim().toLowerCase();
+    if(key && !seen.has(key)){ seen.add(key); out.push(String(nome).trim()); }
   }
   return out;
 }
@@ -357,12 +377,6 @@ function fileBaseName(name){
   return String(name||"comprovante").replace(/\.[^.]*$/,"")
     .normalize("NFD").replace(/[\u0300-\u036f]/g,"")
     .replace(/[^a-zA-Z0-9-_ ]/g,"").trim().replace(/\s+/g,"-").slice(0,60)||"comprovante";
-}
-function financeTotals(obraId){
-  const list=(data.lancamentos||[]).filter(l=>l.obra_id===obraId);
-  const entradas=list.filter(l=>l.tipo==="entrada").reduce((s,l)=>s+Number(l.valor||0),0);
-  const saidas=list.filter(l=>l.tipo==="saida").reduce((s,l)=>s+Number(l.valor||0),0);
-  return {entradas,saidas,saldo:entradas-saidas,count:list.length};
 }
 function horaExtraLabel(v){
   const n=Number(v||0); if(!n) return "";
@@ -415,11 +429,15 @@ function bindEvents(){
   $("#refreshHistoricoBtn").onclick=async()=>{ await loadHistorico(); renderHistorico(); };
   $("#searchObras").oninput=renderObras;
   $("#searchPessoas").oninput=renderPessoas;
+  $("#newMovBtn").onclick=()=>openMovimentacaoForm();
+  $("#movFiltroObra").onchange=()=>{ movLimit=100; renderMovimentacao(); };
+  $("#movFiltroTipo").onchange=()=>{ movLimit=100; renderMovimentacao(); };
+  $("#movBusca").oninput=()=>{ movLimit=100; renderMovimentacao(); };
 }
 
 function render(){
   $$(".tab").forEach(t=>t.classList.toggle("active",t.dataset.view===view));
-  ["semana","obras","pessoas","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
+  ["semana","obras","pessoas","movimentacao","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
   const badge=$("#modeBadge");
   if(supabaseClient && currentUser){
     badge.innerHTML=`<span class="dot on"></span><span>Conectado · ${esc(currentUser.email||"")} · ${esc(myRole)}</span>`;
@@ -431,7 +449,7 @@ function render(){
     badge.innerHTML=`<span class="dot"></span><span>Sem conexão com o banco de dados</span>`;
     $("#logoutBtn").style.display="none";
   }
-  renderStats(); renderBoard(); renderObras(); renderPessoas(); renderEquipe(); renderHistorico();
+  renderStats(); renderBoard(); renderObras(); renderPessoas(); renderMovimentacao(); renderEquipe(); renderHistorico();
 }
 
 function renderStats(){
@@ -512,35 +530,12 @@ function obraProgress(o){
 }
 function renderObras(){
   const q=($("#searchObras").value||"").toLowerCase();
-  const overhead=data.obras.find(isOverhead);
+  // Overhead não aparece na aba Obras: ele só existe no menu da Movimentação.
   const list=data.obras
+    .filter(o=>!isOverhead(o))
     .filter(o=>!q || [o.nome,o.cliente,o.endereco,o.cidade].join(" ").toLowerCase().includes(q))
-    .sort((a,b)=>(isOverhead(b)-isOverhead(a)) || a.data_inicio.localeCompare(b.data_inicio));
-  // Overhead é projeto fixo, sem validade: só controle de entradas/saídas.
-  // Não aparece para alocar pessoas nem como obra selecionável.
-  const overheadPlaceholder=!overhead && !q ? `<article class="card overhead">
-      <div style="display:flex;gap:10px;align-items:start;justify-content:space-between">
-        <h3>🏢 Overhead</h3><span class="status">Projeto fixo</span></div>
-      <p>Custos diretos da empresa, separados das obras de cliente. Sem validade — só entradas e saídas.</p>
-      <div class="card-actions">
-        <button class="btn small primary" onclick="createOverheadProject()">Criar projeto Overhead</button>
-      </div></article>` : "";
-  const cards=list.map(o=>{
-    const fin=financeTotals(o.id);
-    const finHtml=`<p>💰 Entradas <strong class="money-in">${money(fin.entradas)}</strong> ·
-         Saídas <strong class="money-out">${money(fin.saidas)}</strong> ·
-         Saldo <strong class="${fin.saldo<0?"money-out":"money-in"}">${money(fin.saldo)}</strong>
-         <span style="font-size:12px">(${fin.count} lançamento(s))</span></p>`;
-    if(isOverhead(o)){
-      return `<article class="card overhead">
-        <div style="display:flex;gap:10px;align-items:start;justify-content:space-between">
-          <h3>🏢 Overhead</h3><span class="status">Projeto fixo · sem validade</span></div>
-        <p>Custos diretos da empresa. Só controle de entradas e saídas — não aloca pessoas.</p>
-        ${finHtml}
-        <div class="card-actions">
-          <button class="btn small primary" onclick="openFinanceiro('${o.id}')">💰 Entradas e saídas</button>
-        </div></article>`;
-    }
+    .sort((a,b)=>a.data_inicio.localeCompare(b.data_inicio));
+  $("#obrasList").innerHTML = list.length ? `<div class="grid">${list.map(o=>{
     const team=[...new Set(data.alocacoes.filter(a=>a.obra_id===o.id).map(a=>pessoa(a.pessoa_id)?.nome).filter(Boolean))];
     return `<article class="card">
       <div style="display:flex;gap:10px;align-items:start;justify-content:space-between">
@@ -552,37 +547,31 @@ function renderObras(){
       ${o.observacoes?`<p>${esc(o.observacoes)}</p>`:""}
       <div class="progress"><i style="width:${obraProgress(o)}%;background:${esc(o.cor||COLORS[0])}"></i></div>
       <p style="font-size:12.5px">${obraProgress(o)}% do prazo decorrido</p>
-      ${finHtml}
       <div class="chips">${team.length?team.map(n=>`<span class="chip">👷 ${esc(n)}</span>`).join(""):'<span class="chip">Ninguém alocado ainda</span>'}</div>
       <div class="card-actions">
-        <button class="btn small primary" onclick="openFinanceiro('${o.id}')">💰 Entradas e saídas</button>
         <button class="btn small" onclick="openObraForm('${o.id}')">Editar</button>
         <button class="btn small" onclick="openAllocForm(null,null,null,'${o.id}')">Alocar pessoa</button>
         <button class="btn small danger" onclick="deleteRecord('obras','${o.id}','esta obra, suas alocações e seus lançamentos')">Excluir</button>
       </div></article>`;
-  }).join("");
-  $("#obrasList").innerHTML = (list.length || overheadPlaceholder)
-    ? `<div class="grid">${overheadPlaceholder}${cards}</div>`
-    : `<div class="empty"><h3>Nenhuma obra encontrada</h3><p>Cadastre uma obra com endereço e datas.</p>
-       <button class="btn primary" onclick="openObraForm()">+ Nova obra</button></div>`;
+  }).join("")}</div>`
+  : `<div class="empty"><h3>Nenhuma obra encontrada</h3><p>Cadastre uma obra com endereço e datas.</p>
+     <button class="btn primary" onclick="openObraForm()">+ Nova obra</button></div>`;
 }
 
-async function createOverheadProject(){
+/* Overhead é só uma opção no menu da Movimentação (custos diretos da
+   empresa, sem validade). Se ainda não existir, é criado sozinho. */
+async function ensureOverhead(){
   const existing=data.obras.find(isOverhead);
-  if(existing){ openFinanceiro(existing.id); return; }
+  if(existing) return existing;
+  if(supabaseClient && currentUser && !canEdit()) return null;
   const today=new Date();
-  try{
-    const saved=await persist("obras",{
-      id:uid(),nome:"Overhead",cliente:"Empresa",
-      endereco:"Custos diretos da empresa",cidade:"",
-      data_inicio:iso(today),data_fim:iso(addDays(today,364)),
-      status:"andamento",cor:"#334155",
-      observacoes:"Projeto para lançar os custos diretos da empresa (overhead), sem obra de cliente."
-    });
-    view="obras"; render();
-    notice("Projeto <strong>Overhead</strong> criado. Lance nele os custos diretos da empresa.","ok");
-    openFinanceiro(saved.id);
-  }catch(err){ alert("Erro ao criar o projeto Overhead: "+(err.message||err)); }
+  return persist("obras",{
+    id:uid(),nome:"Overhead",cliente:"Empresa",
+    endereco:"Custos diretos da empresa",cidade:"",
+    data_inicio:iso(today),data_fim:iso(addDays(today,364)),
+    status:"andamento",cor:"#334155",
+    observacoes:"Custos diretos da empresa (overhead), sem obra de cliente."
+  });
 }
 
 function renderPessoas(){
@@ -649,7 +638,7 @@ async function loadFromSupabase(){
     categorias_financeiras:c.error?[]:(c.data||[])};
   const warnings=[];
   if(b.error) warnings.push("para usar <strong>bloqueio de dia</strong> e <strong>horários na alocação</strong>, rode <code>supabase/atualizacao-bloqueios-e-horarios.sql</code>");
-  if(l.error||c.error) warnings.push("para usar <strong>entradas/saídas</strong> e <strong>hora extra</strong>, rode <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code>");
+  if(l.error||c.error) warnings.push("para usar a <strong>Movimentação</strong> e a <strong>hora extra</strong>, rode <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code>");
   else if(migrationPendingUpload) warnings.push("para anexar <strong>foto/PDF</strong> nos lançamentos, rode <code>supabase/atualizacao-upload-lancamentos.sql</code>");
   if(warnings.length){
     notice("⚠️ Falta ativar no banco: "+warnings.join("; ")+" no SQL Editor do Supabase e recarregue a página.","err");
@@ -790,7 +779,7 @@ function renderHistorico(){
   el.innerHTML=`<div style="padding:8px 16px 16px">${historico.map(h=>{
     const dados=h.dados_novos||h.dados_anteriores||{};
     const nome=h.tabela==="lancamentos"
-      ? `${dados.tipo==="entrada"?"Entrada":"Saída"} · ${dados.categoria||""} · ${money(dados.valor)}${dados.descricao?" · "+dados.descricao:""}${dados.arquivo_nome?" · 📎 "+dados.arquivo_nome:""}`
+      ? `${dados.tipo==="entrada"?"Entrada":"Saída"} · ${dados.categoria||""} ${Number(dados.valor)>0?" · "+money(dados.valor):""}${dados.descricao?" · "+dados.descricao:""}${dados.arquivo_nome?" · 📎 "+dados.arquivo_nome:""}`
       : (dados.nome||dados.member_email||dados.motivo||"");
     const quando=new Date(h.created_at).toLocaleString("pt-BR");
     return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:11px 4px;border-bottom:1px solid var(--line)">
@@ -800,7 +789,7 @@ function renderHistorico(){
   }).join("")}</div>`;
 }
 
-/* ---------- Entradas e saídas por obra (inclui Overhead) ---------- */
+/* ---------- Movimentação: entradas e saídas (Overhead e obras) ---------- */
 const MAX_ARQUIVO_BYTES=5*1024*1024; // limite por arquivo (foto comprimida ou PDF)
 
 /* Reduz/comprime o comprovante antes de enviar, para não encher o
@@ -887,96 +876,165 @@ async function baixarArquivoLancamento(id){
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),4000);
 }
-function openFinanceiro(obraId){
-  const o=obra(obraId);
-  if(!o){ alert("Obra não encontrada. Recarregue a página."); return; }
+/* Aba Movimentação: lista de entradas/saídas (Overhead + obras).
+   Mostra 100 registros por vez para a tela não pesar, mesmo com
+   vários botões em cada registro. */
+function renderMovimentacao(){
+  const el=$("#movimentacaoList"); if(!el) return;
+  const filtroObra=$("#movFiltroObra"), filtroTipo=$("#movFiltroTipo"), busca=$("#movBusca");
+  const obrasOrdenadas=[...data.obras].sort((a,b)=>
+    (isOverhead(b)-isOverhead(a)) || a.nome.localeCompare(b.nome));
+  const obraSel=filtroObra.value;
+  filtroObra.innerHTML=`<option value="">Overhead e todas as obras</option>`+
+    obrasOrdenadas.map(o=>`<option value="${o.id}" ${o.id===obraSel?"selected":""}>${esc(o.nome)}</option>`).join("");
   if(supabaseClient && currentUser && migrationPendingFinanceiro){
-    openModal(`<h2>💰 Entradas e saídas — ${esc(o.nome)}</h2>
-    <p class="sub">Falta ativar o financeiro no banco de dados: rode o arquivo
+    el.innerHTML=`<div class="empty"><h3>Falta ativar a Movimentação no banco</h3>
+      <p>Rode o arquivo <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code>
+      no SQL Editor do Supabase e recarregue a página.</p></div>`;
+    return;
+  }
+  const q=(busca.value||"").toLowerCase();
+  const todos=(data.lancamentos||[])
+    .filter(l=>!filtroObra.value || l.obra_id===filtroObra.value)
+    .filter(l=>!filtroTipo.value || l.tipo===filtroTipo.value)
+    .filter(l=>!q || [l.categoria,l.descricao,obra(l.obra_id)?.nome].join(" ").toLowerCase().includes(q))
+    .sort((x,y)=>y.data.localeCompare(x.data) || String(y.created_at||"").localeCompare(String(x.created_at||"")));
+  const entradas=todos.filter(l=>l.tipo==="entrada").length;
+  const saidas=todos.filter(l=>l.tipo==="saida").length;
+  const visiveis=todos.slice(0,movLimit);
+  el.innerHTML=`
+  <div class="fin-summary" style="margin:14px 16px 0">
+    <div><b class="money-in">${entradas}</b><span>Entradas</span></div>
+    <div><b class="money-out">${saidas}</b><span>Saídas</span></div>
+    <div><b>${todos.length}</b><span>Registros</span></div>
+  </div>
+  <div class="fin-list" style="margin:8px 16px 16px;max-height:none;border-top:none">
+    ${visiveis.length?visiveis.map(l=>`<div class="fin-row">
+      <div class="grow"><strong>${l.tipo==="entrada"?"⬆️ Entrada":"⬇️ Saída"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
+        <small>${fmt(l.data)} · ${esc(obra(l.obra_id)?.nome||"obra removida")}${Number(l.valor)>0?" · "+money(l.valor):""}${l.criado_por_email?" · lançado por "+esc(l.criado_por_email):""}${l.arquivo_path?` · 📎 ${esc(l.arquivo_nome||"comprovante")} (${formatBytes(l.arquivo_tamanho)})`:""}</small></div>
+      ${l.arquivo_path?`<button class="btn small" type="button" onclick="verArquivoLancamento('${l.id}')">📎 Ver</button>
+      <button class="btn small" type="button" onclick="baixarArquivoLancamento('${l.id}')">⬇️ Baixar</button>`:""}
+      <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
+      <button class="btn small danger" type="button" title="Excluir registro e o arquivo (fica no Histórico quem apagou)"
+        onclick="deleteLancamento('${l.id}')">Excluir</button>
+    </div>`).join(""):'<p class="hint" style="padding:12px 2px">Nenhum registro ainda. Clique em “+ Novo lançamento”.</p>'}
+    ${todos.length>visiveis.length?`<p style="padding:12px 2px"><button class="btn" type="button"
+      onclick="movLimit+=100;renderMovimentacao()">Mostrar mais (${todos.length-visiveis.length} restantes)</button></p>`:""}
+  </div>`;
+}
+
+/* Janela de lançamento: Entrada/Saída, Overhead ou obra, categoria,
+   upload de foto/PDF, descrição e Salvar. Sem campo de valor; a data
+   é a do dia do lançamento. */
+async function openMovimentacaoForm(id=null){
+  if(supabaseClient && currentUser && migrationPendingFinanceiro){
+    openModal(`<h2>💰 Movimentação</h2>
+    <p class="sub">Falta ativar a Movimentação no banco de dados: rode o arquivo
     <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code> no SQL Editor do Supabase
-    e recarregue a página. Depois disso, entradas, saídas, categorias novas e hora extra ficam disponíveis.</p>
+    e recarregue a página.</p>
     <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Entendi</button></div>`);
     return;
   }
-  let tipo=isOverhead(o)?"saida":"entrada";
-  const fin=financeTotals(obraId);
-  const list=(data.lancamentos||[]).filter(l=>l.obra_id===obraId)
-    .sort((x,y)=>y.data.localeCompare(x.data) || String(y.created_at||"").localeCompare(String(x.created_at||"")));
-  openModal(`<h2>💰 Entradas e saídas — ${esc(o.nome)}</h2>
-  <p class="sub">${isOverhead(o)
-    ? "Custos diretos da empresa lançados no projeto Overhead."
-    : "Lance o dinheiro que entra e sai desta obra, em US$."}
-  Excluir um lançamento apaga o dado <strong>e o arquivo junto</strong>, mas <strong>quem criou e quem apagou fica no Histórico</strong>.</p>
-  <div class="fin-summary">
-    <div><b class="money-in">${money(fin.entradas)}</b><span>Entradas</span></div>
-    <div><b class="money-out">${money(fin.saidas)}</b><span>Saídas</span></div>
-    <div><b class="${fin.saldo<0?"money-out":"money-in"}">${money(fin.saldo)}</b><span>Saldo</span></div>
-  </div>
-  <form id="finForm"><div class="form">
+  let overhead=data.obras.find(isOverhead);
+  if(!overhead){
+    try{ overhead=await ensureOverhead(); }catch(e){ console.error(e); }
+  }
+  const atual=id?(data.lancamentos||[]).find(x=>x.id===id):null;
+  if(id && !atual){ alert("Registro não encontrado. Recarregue a página."); return; }
+  let tipo=atual?.tipo||"saida";
+  const obrasOrdenadas=[...data.obras].sort((a,b)=>
+    (isOverhead(b)-isOverhead(a)) || a.nome.localeCompare(b.nome));
+  if(!obrasOrdenadas.length){
+    alert("Cadastre uma obra primeiro (aba Obras).");
+    view="obras"; render(); return;
+  }
+  const obraSel=atual?.obra_id||overhead?.id||obrasOrdenadas[0].id;
+  openModal(`<h2>${atual?"Editar lançamento":"Novo lançamento"}</h2>
+  <p class="sub">A data é a de hoje, dia do lançamento. Excluir um registro apaga
+  <strong>o arquivo junto</strong>, mas <strong>quem salvou, modificou e apagou fica no Histórico</strong>.</p>
+  <form id="movForm"><div class="form">
     <div class="field full"><label>Tipo do lançamento</label>
       <div class="toggle-row">
-        <button class="toggle-btn" id="finTipoEntrada" type="button">⬆️ Entrada</button>
-        <button class="toggle-btn" id="finTipoSaida" type="button">⬇️ Saída</button>
+        <button class="toggle-btn" id="movTipoEntrada" type="button">⬆️ Entrada</button>
+        <button class="toggle-btn" id="movTipoSaida" type="button">⬇️ Saída</button>
       </div></div>
-    <div class="field full"><label>Categoria *</label>
-      <div class="cat-grid" id="finCategorias"></div></div>
-    ${field("Nova categoria (opcional)","nova_categoria","","text",'placeholder="Preencha para cadastrar outra"')}
-    ${field("Data *","data",iso(new Date()),"date","required")}
-    <div class="field"><label for="f_valor">Valor (US$) *</label>
-      <input id="f_valor" name="valor" type="number" min="0.01" step="0.01" required placeholder="0.00"></div>
-    <div class="field full"><label for="f_descricao">Descrição</label>
-      <input id="f_descricao" name="descricao" placeholder="Ex.: diária do Carlos, material, recebimento do cliente…"></div>
-    <div class="field full"><label>Comprovante — foto ou PDF (opcional)</label>
-      <input type="file" id="finArquivo" accept="image/*,application/pdf" hidden>
+    <div class="field full"><label for="f_mov_obra">Overhead ou obra *</label>
+      <select id="f_mov_obra" name="obra_id" required>
+        ${obrasOrdenadas.map(o=>`<option value="${o.id}" ${o.id===obraSel?"selected":""}>${esc(o.nome)}</option>`).join("")}
+      </select></div>
+    <div class="field full"><label for="f_mov_categoria">Categoria *</label>
       <div class="file-row">
-        <button class="btn" id="finArquivoBtn" type="button">📎 Enviar foto ou PDF</button>
-        <button class="btn small danger" id="finArquivoRemover" type="button" hidden>Remover arquivo</button>
-        <span class="hint" id="finArquivoInfo"></span>
+        <select id="f_mov_categoria" name="categoria" required style="flex:1;min-width:200px"></select>
+        <button class="btn" id="movNovaCategoriaBtn" type="button">+ Nova categoria</button>
+      </div>
+      <div class="file-row" id="movNovaCategoriaRow" hidden style="margin-top:8px">
+        <input id="movNovaCategoriaNome" placeholder="Nome da nova categoria" style="flex:1;min-width:200px">
+        <button class="btn primary" id="movSalvarCategoriaBtn" type="button">Cadastrar categoria</button>
       </div></div>
+    <div class="field full"><label>Comprovante — foto ou PDF (opcional)</label>
+      <input type="file" id="movArquivo" accept="image/*,application/pdf" hidden>
+      <div class="file-row">
+        <button class="btn" id="movArquivoBtn" type="button">📎 Enviar foto ou PDF</button>
+        <button class="btn small danger" id="movArquivoRemover" type="button" hidden>Remover arquivo</button>
+        <span class="hint" id="movArquivoInfo"></span>
+      </div></div>
+    <div class="field full"><label for="f_mov_descricao">Descrição</label>
+      <input id="f_mov_descricao" name="descricao" value="${esc(atual?.descricao||"")}"
+        placeholder="Ex.: diária do Carlos, material, recebimento do cliente…"></div>
   </div>
   <div class="modal-actions">
-    <button class="btn" type="button" onclick="closeModal()">Fechar</button>
-    <button class="btn primary" id="finSubmit" type="submit">Lançar</button></div></form>
-  <div class="fin-list">
-    ${list.length?list.map(l=>`<div class="fin-row">
-      <div class="grow"><strong>${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-        <small>${fmt(l.data)} · ${l.tipo==="entrada"?"Entrada":"Saída"}${l.criado_por_email?" · lançado por "+esc(l.criado_por_email):""}${l.arquivo_path?` · 📎 ${esc(l.arquivo_nome||"comprovante")} (${formatBytes(l.arquivo_tamanho)})`:""}</small></div>
-      <span class="valor ${l.tipo==="entrada"?"money-in":"money-out"}">${l.tipo==="entrada"?"+":"−"} ${money(l.valor)}</span>
-      ${l.arquivo_path?`<button class="btn small" type="button" onclick="verArquivoLancamento('${l.id}')">📎 Ver</button>
-      <button class="btn small" type="button" onclick="baixarArquivoLancamento('${l.id}')">⬇️ Baixar</button>`:""}
-      <button class="btn small danger" type="button" title="Excluir lançamento e o arquivo (fica no Histórico quem apagou)"
-        onclick="deleteLancamento('${l.id}','${obraId}')">Excluir</button>
-    </div>`).join(""):'<p class="hint" style="padding:12px 2px">Nenhum lançamento ainda nesta obra.</p>'}
-  </div>`);
-  let categoriaSel=categoriasPara(tipo)[0]||"";
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" id="movSubmit" type="submit">Salvar</button></div></form>`);
   const paintTipo=()=>{
-    $("#finTipoEntrada").className="toggle-btn"+(tipo==="entrada"?" active-entrada":"");
-    $("#finTipoSaida").className="toggle-btn"+(tipo==="saida"?" active-saida":"");
-    const cats=categoriasPara(tipo);
-    if(!cats.includes(categoriaSel)) categoriaSel=cats[0]||"";
-    $("#finCategorias").innerHTML=cats.map(c=>
-      `<button class="cat-btn${c===categoriaSel?" active":""}" type="button" data-cat="${esc(c)}">${esc(c)}</button>`).join("");
-    $("#finCategorias").querySelectorAll("[data-cat]").forEach(btn=>{
-      btn.onclick=()=>{ categoriaSel=btn.dataset.cat; paintTipo(); };
-    });
+    $("#movTipoEntrada").className="toggle-btn"+(tipo==="entrada"?" active-entrada":"");
+    $("#movTipoSaida").className="toggle-btn"+(tipo==="saida"?" active-saida":"");
   };
-  $("#finTipoEntrada").onclick=()=>{ tipo="entrada"; paintTipo(); };
-  $("#finTipoSaida").onclick=()=>{ tipo="saida"; paintTipo(); };
+  $("#movTipoEntrada").onclick=()=>{ tipo="entrada"; paintTipo(); };
+  $("#movTipoSaida").onclick=()=>{ tipo="saida"; paintTipo(); };
   paintTipo();
-  // Upload do comprovante (foto ou PDF), válido para obra e Overhead.
+  const catSelect=$("#f_mov_categoria");
+  const paintCategorias=(selecionada)=>{
+    const cats=categoriasMovimentacao();
+    if(atual?.categoria && !cats.includes(atual.categoria)) cats.push(atual.categoria);
+    catSelect.innerHTML=cats.map(c=>
+      `<option value="${esc(c)}" ${c===selecionada?"selected":""}>${esc(c)}</option>`).join("");
+  };
+  paintCategorias(atual?.categoria||categoriasMovimentacao()[0]);
+  $("#movNovaCategoriaBtn").onclick=()=>{
+    const row=$("#movNovaCategoriaRow");
+    row.hidden=!row.hidden;
+    if(!row.hidden) $("#movNovaCategoriaNome").focus();
+  };
+  $("#movSalvarCategoriaBtn").onclick=async()=>{
+    const nome=$("#movNovaCategoriaNome").value.trim();
+    if(!nome){ alert("Escreva o nome da nova categoria."); return; }
+    try{
+      if(!categoriasMovimentacao().some(c=>c.toLowerCase()===nome.toLowerCase())){
+        await persist("categorias_financeiras",{id:uid(),tipo,nome});
+      }
+      paintCategorias(nome);
+      $("#movNovaCategoriaRow").hidden=true;
+      $("#movNovaCategoriaNome").value="";
+      notice(`Categoria <strong>${esc(nome)}</strong> cadastrada.`,"ok");
+    }catch(err){ alert("Erro ao cadastrar categoria: "+(err.message||err)); }
+  };
+  // Upload do comprovante (foto ou PDF), para Overhead e qualquer obra.
   const uploadDisponivel=!!(supabaseClient && currentUser && !migrationPendingUpload);
-  const arquivoInput=$("#finArquivo"), arquivoBtn=$("#finArquivoBtn"),
-        arquivoInfo=$("#finArquivoInfo"), arquivoRemover=$("#finArquivoRemover");
+  const arquivoInput=$("#movArquivo"), arquivoBtn=$("#movArquivoBtn"),
+        arquivoInfo=$("#movArquivoInfo"), arquivoRemover=$("#movArquivoRemover");
+  let removerArquivoAtual=false;
   const paintArquivo=()=>{
     const f=arquivoInput.files?.[0];
-    arquivoRemover.hidden=!f;
+    arquivoRemover.hidden=!f && !(atual?.arquivo_path && !removerArquivoAtual);
     arquivoInfo.textContent=f
-      ? `📎 ${f.name} (${formatBytes(f.size)}) — será reduzido/comprimido ao lançar.`
-      : uploadDisponivel
-        ? "Nenhum arquivo. A foto é reduzida automaticamente; PDF até 5 MB."
-        : (supabaseClient && currentUser)
-          ? "Para anexar foto/PDF, rode supabase/atualizacao-upload-lancamentos.sql no SQL Editor do Supabase."
-          : "Faça login para anexar foto/PDF.";
+      ? `📎 ${f.name} (${formatBytes(f.size)}) — será reduzido/comprimido ao salvar.`
+      : atual?.arquivo_path && !removerArquivoAtual
+        ? `📎 Arquivo atual: ${atual.arquivo_nome||"comprovante"} (${formatBytes(atual.arquivo_tamanho)}). Envie outro para trocar.`
+        : uploadDisponivel
+          ? "Nenhum arquivo. A foto é reduzida automaticamente; PDF até 5 MB."
+          : (supabaseClient && currentUser)
+            ? "Para anexar foto/PDF, rode supabase/atualizacao-upload-lancamentos.sql no SQL Editor do Supabase."
+            : "Faça login para anexar foto/PDF.";
   };
   arquivoBtn.disabled=!uploadDisponivel;
   arquivoBtn.onclick=()=>arquivoInput.click();
@@ -988,43 +1046,45 @@ function openFinanceiro(obraId){
     }
     paintArquivo();
   };
-  arquivoRemover.onclick=()=>{ arquivoInput.value=""; paintArquivo(); };
+  arquivoRemover.onclick=()=>{
+    if(arquivoInput.files?.[0]) arquivoInput.value="";
+    else removerArquivoAtual=true;
+    paintArquivo();
+  };
   paintArquivo();
-  $("#finForm").onsubmit=async e=>{
+  $("#movForm").onsubmit=async e=>{
     e.preventDefault(); const v=formData(e.target);
-    const valor=Number(v.valor);
-    if(!v.data){ alert("Escolha a data do lançamento."); return; }
-    if(!valor || valor<=0){ alert("Informe um valor em US$ maior que zero."); return; }
-    const nova=(v.nova_categoria||"").trim();
-    const categoria=nova||categoriaSel;
+    const categoria=(v.categoria||"").trim();
+    if(!v.obra_id){ alert("Escolha Overhead ou uma obra."); return; }
     if(!categoria){ alert("Escolha ou cadastre uma categoria."); return; }
     const arquivo=arquivoInput.files?.[0]||null;
     if(arquivo && !uploadDisponivel){
       alert("O upload ainda não está ativado no banco. Rode supabase/atualizacao-upload-lancamentos.sql no SQL Editor do Supabase.");
       return;
     }
-    const submitBtn=$("#finSubmit");
-    submitBtn.disabled=true; submitBtn.textContent=arquivo?"Comprimindo e enviando…":"Lançando…";
-    let arquivoPath=null, arquivoMsg="";
+    const submitBtn=$("#movSubmit");
+    submitBtn.disabled=true; submitBtn.textContent=arquivo?"Comprimindo e enviando…":"Salvando…";
+    let novoArquivoPath=null, arquivoMsg="";
     try{
-      if(nova && !categoriasPara(tipo).some(c=>c.toLowerCase()===nova.toLowerCase())){
-        await persist("categorias_financeiras",{id:uid(),tipo,nome:nova});
-      }
-      const lancamentoId=uid();
-      const rec={id:lancamentoId,obra_id:obraId,tipo,categoria,
-        data:v.data,valor:Math.round(valor*100)/100,descricao:(v.descricao||"").trim()};
+      const lancamentoId=atual?.id||uid();
+      const rec={id:lancamentoId,obra_id:v.obra_id,tipo,categoria,
+        data:atual?.data||iso(new Date()),valor:Number(atual?.valor||0),
+        descricao:(v.descricao||"").trim()};
       if(!migrationPendingUpload){
-        rec.arquivo_path=null; rec.arquivo_nome=""; rec.arquivo_tipo=""; rec.arquivo_tamanho=0;
+        rec.arquivo_path=removerArquivoAtual?null:(atual?.arquivo_path||null);
+        rec.arquivo_nome=removerArquivoAtual?"":(atual?.arquivo_nome||"");
+        rec.arquivo_tipo=removerArquivoAtual?"":(atual?.arquivo_tipo||"");
+        rec.arquivo_tamanho=removerArquivoAtual?0:(atual?.arquivo_tamanho||0);
       }
       if(arquivo){
         if(!canEdit()) throw new Error("Seu acesso é somente leitura (leitor).");
         const prep=await prepararArquivo(arquivo);
-        arquivoPath=`${workspaceOwnerId}/${obraId}/${lancamentoId}.${prep.ext}`;
+        novoArquivoPath=`${workspaceOwnerId}/${v.obra_id}/${lancamentoId}-${Date.now()}.${prep.ext}`;
         const {error:errUp}=await supabaseClient.storage.from("lancamentos")
-          .upload(arquivoPath,prep.blob,{contentType:prep.tipo,upsert:false});
+          .upload(novoArquivoPath,prep.blob,{contentType:prep.tipo,upsert:false});
         if(errUp) throw new Error("Não consegui enviar o arquivo: "+(errUp.message||errUp)+
           " (se a pasta de arquivos ainda não existe, rode supabase/atualizacao-upload-lancamentos.sql no Supabase)");
-        rec.arquivo_path=arquivoPath; rec.arquivo_nome=prep.nome;
+        rec.arquivo_path=novoArquivoPath; rec.arquivo_nome=prep.nome;
         rec.arquivo_tipo=prep.tipo; rec.arquivo_tamanho=prep.blob.size;
         arquivoMsg=prep.blob.size<prep.original
           ? ` Arquivo comprimido de ${formatBytes(prep.original)} para ${formatBytes(prep.blob.size)}.`
@@ -1034,21 +1094,33 @@ function openFinanceiro(obraId){
         await persist("lancamentos",rec);
       }catch(err){
         // Não deixa arquivo órfão ocupando espaço se o lançamento falhar.
-        if(arquivoPath) await supabaseClient.storage.from("lancamentos").remove([arquivoPath]).catch(()=>{});
+        if(novoArquivoPath) await supabaseClient.storage.from("lancamentos").remove([novoArquivoPath]).catch(()=>{});
+        if(/valor/i.test(err.message||"")){
+          throw new Error("Falta ativar a Movimentação sem valor no banco: rode supabase/atualizacao-movimentacao-sem-valor.sql no SQL Editor do Supabase e tente de novo.");
+        }
         throw err;
       }
-      render(); openFinanceiro(obraId);
-      notice(`${tipo==="entrada"?"Entrada":"Saída"} de <strong>${money(valor)}</strong> lançada em ${esc(o.nome)} (${esc(categoria)}).${arquivoMsg}`,"ok");
+      // Arquivo antigo sai do banco quando é trocado ou removido.
+      if(atual?.arquivo_path && atual.arquivo_path!==rec.arquivo_path && supabaseClient && currentUser){
+        const {error}=await supabaseClient.storage.from("lancamentos").remove([atual.arquivo_path]);
+        if(error) console.error("Arquivo antigo não apagado:",error);
+      }
+      closeModal(); view="movimentacao"; render();
+      notice(`${tipo==="entrada"?"Entrada":"Saída"} salva em <strong>${esc(obra(v.obra_id)?.nome||"")}</strong> (${esc(categoria)}).${arquivoMsg}`,"ok");
     }catch(err){
-      alert("Erro ao lançar: "+(err.message||err));
-      submitBtn.disabled=false; submitBtn.textContent="Lançar";
+      alert("Erro ao salvar: "+(err.message||err));
+      submitBtn.disabled=false; submitBtn.textContent="Salvar";
     }
   };
 }
-async function deleteLancamento(id,obraId){
+async function deleteLancamento(id){
   const l=(data.lancamentos||[]).find(x=>x.id===id);
   if(!l) return;
-  if(!confirm(`Excluir este lançamento?\n\n${l.tipo==="entrada"?"Entrada":"Saída"} · ${l.categoria} · ${money(l.valor)} · ${fmt(l.data)}${l.descricao?"\n"+l.descricao:""}${l.arquivo_path?`\n📎 ${l.arquivo_nome||"comprovante"} — o arquivo também será apagado para liberar espaço.`:""}\n\nO dado sai da lista, mas quem criou e quem apagou continua no Histórico.`)) return;
+  if(!confirm("Excluir este registro?\n\n"+
+    `${l.tipo==="entrada"?"Entrada":"Saída"} · ${l.categoria} · ${fmt(l.data)} · ${obra(l.obra_id)?.nome||""}`+
+    (l.descricao?"\n"+l.descricao:"")+
+    (l.arquivo_path?`\n📎 ${l.arquivo_nome||"comprovante"} — o arquivo também será apagado do banco para liberar espaço.`:"")+
+    "\n\nSobra só o texto no Histórico, com quem salvou e quem excluiu.")) return;
   try{
     await removeRecord("lancamentos",id);
     let arquivoMsg="";
@@ -1058,8 +1130,8 @@ async function deleteLancamento(id,obraId){
         ? " Atenção: não consegui apagar o arquivo do armazenamento ("+(error.message||error)+")."
         : " O arquivo foi apagado junto, liberando espaço.";
     }
-    render(); openFinanceiro(obraId);
-    notice("Lançamento excluído."+arquivoMsg+" O registro de quem criou e de quem apagou ficou no <strong>Histórico</strong>.","ok");
+    render();
+    notice("Registro excluído."+arquivoMsg+" Quem salvou e quem excluiu ficou no <strong>Histórico</strong>.","ok");
   }catch(err){ alert("Erro ao excluir: "+(err.message||err)); }
 }
 
