@@ -137,9 +137,16 @@ Para ativar bloqueio/horários num banco já existente, rode
   validade**, só para lançar os custos diretos da empresa. Não aparece
   como obra selecionável nem para alocar pessoas — só tem entradas e
   saídas.
-- **💰 Entradas e saídas** em cada obra: botão de **Entrada** ou
-  **Saída**, categoria, data, valor em **US$** e descrição. O cartão da
-  obra mostra entradas, saídas e saldo.
+- **💰 Entradas e saídas** em cada obra (e no Overhead): botões de
+  **Entrada** ou **Saída**, botões de **categoria**, data, valor em
+  **US$**, descrição e **comprovante opcional** — botão
+  **📎 Enviar foto ou PDF**. A foto é reduzida/comprimida no próprio
+  aparelho antes de enviar (JPEG até 1600px, ~400 KB); o PDF é
+  recompactado quando dá e aceito até 5 MB. Na lista, **📎 Ver** abre
+  o arquivo e **⬇️ Baixar** faz o download. Os arquivos ficam numa
+  pasta privada do Supabase Storage: só quem tem acesso à equipe vê e
+  baixa; só dono/admin/editor envia ou apaga. O cartão da obra mostra
+  entradas, saídas e saldo.
 - **Categorias padrão** (as da planilha da Innova): Entrada — Receita do
   Trabalho, Anteriores - Entrada/Despesa, Outros. Saída — Receita do
   Trabalho, Mão de Obra,
@@ -148,8 +155,15 @@ Para ativar bloqueio/horários num banco já existente, rode
   Licenças e Taxas, Juros, Erro/Correção, Anteriores -
   Entrada/Despesa, Outros. Dá para **cadastrar novas categorias** no
   próprio lançamento (campo "Nova categoria").
-- **Excluir lançamento**: apaga o dado para não pesar, mas **quem criou
-  e quem apagou fica no Histórico**, com categoria, valor e descrição.
+- **Excluir lançamento**: apaga o dado **e o arquivo junto** para
+  liberar espaço, mas **quem criou e quem apagou fica no Histórico**,
+  com categoria, valor, descrição e nome do arquivo (o arquivo em si
+  some). Excluir uma obra também apaga os arquivos dos lançamentos
+  dela.
 
 Para ativar financeiro/hora extra num banco já existente, rode
-`supabase/atualizacao-financeiro-e-hora-extra.sql` no SQL Editor do Supabase.
+`supabase/atualizacao-financeiro-e-hora-extra.sql` no SQL Editor do
+Supabase. Para ativar o upload de foto/PDF, rode também
+`supabase/atualizacao-upload-lancamentos.sql` (cria as colunas do
+arquivo e a pasta privada `lancamentos` no Storage, com as
+permissões da equipe).

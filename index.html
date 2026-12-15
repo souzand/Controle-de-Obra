@@ -118,6 +118,10 @@
   .fin-row .grow{flex:1;min-width:0}
   .fin-row small{display:block;color:var(--muted);margin-top:2px;line-height:1.35}
   .fin-row .valor{font-weight:800;white-space:nowrap}
+  .cat-grid{display:flex;flex-wrap:wrap;gap:7px}
+  .cat-btn{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:7px 12px;font-weight:700;color:var(--muted);font-size:13.5px}
+  .cat-btn.active{border-color:var(--brand);background:#fef3c7;color:var(--brand2)}
+  .file-row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
   .card.overhead{border:2px solid #334155;background:#f8fafc}
   .legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:13px;padding:12px 16px;border-top:1px solid var(--line)}
   footer{max-width:1440px;margin:auto;padding:0 20px 28px;color:var(--muted);font-size:13px;line-height:1.6}
@@ -268,6 +272,7 @@ data.lancamentos = data.lancamentos || [];
 data.categorias_financeiras = data.categorias_financeiras || [];
 let migrationPendingBloqueios = false;
 let migrationPendingFinanceiro = false;
+let migrationPendingUpload = false;
 let allocFormContext = null;      // para voltar à alocação depois de criar obra
 let exceptionFormContext = null;  // idem, na exceção de um dia
 // Categorias padrão (as que o Anderson já usa na planilha da Innova);
@@ -337,6 +342,21 @@ function categoriasPara(tipo){
     if(nome.trim() && !seen.has(key)){ seen.add(key); out.push(nome.trim()); }
   }
   return out;
+}
+function formatBytes(n){
+  const v=Number(n||0);
+  if(v<1024) return v+" B";
+  if(v<1024*1024) return Math.round(v/1024)+" KB";
+  return (v/(1024*1024)).toFixed(1).replace(".",",")+" MB";
+}
+function scaledDimensions(w,h,maxSide){
+  const scale=Math.min(1,maxSide/Math.max(w,h));
+  return {width:Math.max(1,Math.round(w*scale)),height:Math.max(1,Math.round(h*scale))};
+}
+function fileBaseName(name){
+  return String(name||"comprovante").replace(/\.[^.]*$/,"")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+    .replace(/[^a-zA-Z0-9-_ ]/g,"").trim().replace(/\s+/g,"-").slice(0,60)||"comprovante";
 }
 function financeTotals(obraId){
   const list=(data.lancamentos||[]).filter(l=>l.obra_id===obraId);
@@ -609,18 +629,20 @@ async function loadFromSupabase(){
   const mine=members.find(x=>x.member_user_id===currentUser.id && x.owner_id!==currentUser.id);
   workspaceOwnerId=mine ? mine.owner_id : currentUser.id;
   myRole=mine ? mine.papel : "dono";
-  const [p,o,a,b,l,c]=await Promise.all([
+  const [p,o,a,b,l,c,u]=await Promise.all([
     supabaseClient.from("pessoas").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
     supabaseClient.from("obras").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
     supabaseClient.from("alocacoes").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
     supabaseClient.from("bloqueios").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
     supabaseClient.from("lancamentos").select("*").eq("owner_id",workspaceOwnerId).order("data",{ascending:false}),
-    supabaseClient.from("categorias_financeiras").select("*").eq("owner_id",workspaceOwnerId).order("nome")
+    supabaseClient.from("categorias_financeiras").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
+    supabaseClient.from("lancamentos").select("arquivo_path").limit(1)
   ]);
   const err=p.error||o.error||a.error;
   if(err) throw err;
   migrationPendingBloqueios=!!b.error;
   migrationPendingFinanceiro=!!(l.error||c.error);
+  migrationPendingUpload=!!u.error;
   data={pessoas:p.data||[],obras:o.data||[],alocacoes:a.data||[],
     bloqueios:b.error?[]:(b.data||[]),
     lancamentos:l.error?[]:(l.data||[]),
@@ -628,6 +650,7 @@ async function loadFromSupabase(){
   const warnings=[];
   if(b.error) warnings.push("para usar <strong>bloqueio de dia</strong> e <strong>horários na alocação</strong>, rode <code>supabase/atualizacao-bloqueios-e-horarios.sql</code>");
   if(l.error||c.error) warnings.push("para usar <strong>entradas/saídas</strong> e <strong>hora extra</strong>, rode <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code>");
+  else if(migrationPendingUpload) warnings.push("para anexar <strong>foto/PDF</strong> nos lançamentos, rode <code>supabase/atualizacao-upload-lancamentos.sql</code>");
   if(warnings.length){
     notice("⚠️ Falta ativar no banco: "+warnings.join("; ")+" no SQL Editor do Supabase e recarregue a página.","err");
   }
@@ -663,10 +686,18 @@ async function persist(table, record){
   saveLocal(); return record;
 }
 async function removeRecord(table,id){
+  // Excluir uma obra apaga também os arquivos dos lançamentos dela.
+  const arquivosObra=table==="obras"
+    ? (data.lancamentos||[]).filter(l=>l.obra_id===id && l.arquivo_path).map(l=>l.arquivo_path)
+    : [];
   if(supabaseClient && currentUser){
     if(!canEdit()) throw new Error("Seu acesso é somente leitura (leitor).");
     const {error}=await supabaseClient.from(table).delete().eq("id",id);
     if(error) throw error;
+    if(arquivosObra.length){
+      const {error:errArq}=await supabaseClient.storage.from("lancamentos").remove(arquivosObra);
+      if(errArq) console.error("Arquivos da obra não apagados:",errArq);
+    }
   }
   data[table]=data[table].filter(r=>r.id!==id);
   if(table==="pessoas" || table==="obras"){
@@ -759,7 +790,7 @@ function renderHistorico(){
   el.innerHTML=`<div style="padding:8px 16px 16px">${historico.map(h=>{
     const dados=h.dados_novos||h.dados_anteriores||{};
     const nome=h.tabela==="lancamentos"
-      ? `${dados.tipo==="entrada"?"Entrada":"Saída"} · ${dados.categoria||""} · ${money(dados.valor)}${dados.descricao?" · "+dados.descricao:""}`
+      ? `${dados.tipo==="entrada"?"Entrada":"Saída"} · ${dados.categoria||""} · ${money(dados.valor)}${dados.descricao?" · "+dados.descricao:""}${dados.arquivo_nome?" · 📎 "+dados.arquivo_nome:""}`
       : (dados.nome||dados.member_email||dados.motivo||"");
     const quando=new Date(h.created_at).toLocaleString("pt-BR");
     return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:11px 4px;border-bottom:1px solid var(--line)">
@@ -770,6 +801,92 @@ function renderHistorico(){
 }
 
 /* ---------- Entradas e saídas por obra (inclui Overhead) ---------- */
+const MAX_ARQUIVO_BYTES=5*1024*1024; // limite por arquivo (foto comprimida ou PDF)
+
+/* Reduz/comprime o comprovante antes de enviar, para não encher o
+   espaço gratuito: foto vira JPEG de no máximo 1600px e ~400 KB;
+   PDF é recompactado quando dá e aceito até 5 MB. */
+async function prepararArquivo(file){
+  const isPdf=file.type==="application/pdf" || /\.pdf$/i.test(file.name||"");
+  if(isPdf){
+    if(file.size>MAX_ARQUIVO_BYTES){
+      throw new Error(`Este PDF tem ${formatBytes(file.size)} e o limite é 5 MB. Envie um PDF menor ou uma foto do documento.`);
+    }
+    let blob=file;
+    try{
+      const PDFLib=await loadPdfLib();
+      const src=await PDFLib.PDFDocument.load(await file.arrayBuffer());
+      const out=await PDFLib.PDFDocument.create();
+      const pages=await out.copyPages(src,src.getPageIndices());
+      pages.forEach(pg=>out.addPage(pg));
+      const bytes=await out.save({useObjectStreams:true});
+      if(bytes.length<file.size) blob=new Blob([bytes],{type:"application/pdf"});
+    }catch(e){ console.warn("PDF enviado sem recompressão:",e); }
+    return {blob,nome:fileBaseName(file.name)+".pdf",tipo:"application/pdf",ext:"pdf",original:file.size};
+  }
+  if(!/^image\//.test(file.type||"")){
+    throw new Error("Só aceito foto (imagem) ou PDF como comprovante.");
+  }
+  let bitmap;
+  try{ bitmap=await createImageBitmap(file); }
+  catch(e){
+    bitmap=await new Promise((resolve,reject)=>{
+      const img=new Image(), url=URL.createObjectURL(file);
+      img.onload=()=>{ URL.revokeObjectURL(url); resolve(img); };
+      img.onerror=()=>{ URL.revokeObjectURL(url); reject(new Error("Não consegui ler esta foto. Tente outra foto ou um PDF.")); };
+      img.src=url;
+    });
+  }
+  const w=bitmap.width,h=bitmap.height;
+  const {width,height}=scaledDimensions(w,h,1600);
+  const canvas=document.createElement("canvas");
+  canvas.width=width; canvas.height=height;
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#fff"; ctx.fillRect(0,0,width,height);
+  ctx.drawImage(bitmap,0,0,width,height);
+  if(bitmap.close) bitmap.close();
+  let blob=null;
+  for(const q of [0.82,0.72,0.62,0.52]){
+    blob=await new Promise(r=>canvas.toBlob(r,"image/jpeg",q));
+    if(blob && blob.size<=400*1024) break;
+  }
+  if(!blob) throw new Error("Não consegui comprimir esta foto. Tente outra.");
+  if(blob.size>MAX_ARQUIVO_BYTES) throw new Error("Mesmo comprimida, a foto ficou maior que 5 MB. Tente outra foto.");
+  return {blob,nome:fileBaseName(file.name)+".jpg",tipo:"image/jpeg",ext:"jpg",original:file.size};
+}
+let pdfLibPromise=null;
+function loadPdfLib(){
+  if(window.PDFLib) return Promise.resolve(window.PDFLib);
+  if(!pdfLibPromise){
+    pdfLibPromise=new Promise((resolve,reject)=>{
+      const s=document.createElement("script");
+      s.src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js";
+      s.onload=()=>resolve(window.PDFLib);
+      s.onerror=()=>reject(new Error("sem conexão para carregar o compressor de PDF"));
+      document.head.appendChild(s);
+    });
+  }
+  return pdfLibPromise;
+}
+async function verArquivoLancamento(id){
+  const l=(data.lancamentos||[]).find(x=>x.id===id);
+  if(!l?.arquivo_path || !supabaseClient) return;
+  const {data:signed,error}=await supabaseClient.storage.from("lancamentos")
+    .createSignedUrl(l.arquivo_path,3600);
+  if(error || !signed?.signedUrl){ alert("Não consegui abrir o arquivo: "+(error?.message||"erro")); return; }
+  window.open(signed.signedUrl,"_blank","noopener");
+}
+async function baixarArquivoLancamento(id){
+  const l=(data.lancamentos||[]).find(x=>x.id===id);
+  if(!l?.arquivo_path || !supabaseClient) return;
+  const {data:blob,error}=await supabaseClient.storage.from("lancamentos").download(l.arquivo_path);
+  if(error || !blob){ alert("Não consegui baixar o arquivo: "+(error?.message||"erro")); return; }
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url; a.download=l.arquivo_nome||"comprovante";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
 function openFinanceiro(obraId){
   const o=obra(obraId);
   if(!o){ alert("Obra não encontrada. Recarregue a página."); return; }
@@ -789,7 +906,7 @@ function openFinanceiro(obraId){
   <p class="sub">${isOverhead(o)
     ? "Custos diretos da empresa lançados no projeto Overhead."
     : "Lance o dinheiro que entra e sai desta obra, em US$."}
-  Excluir um lançamento apaga o dado, mas <strong>quem criou e quem apagou fica no Histórico</strong>.</p>
+  Excluir um lançamento apaga o dado <strong>e o arquivo junto</strong>, mas <strong>quem criou e quem apagou fica no Histórico</strong>.</p>
   <div class="fin-summary">
     <div><b class="money-in">${money(fin.entradas)}</b><span>Entradas</span></div>
     <div><b class="money-out">${money(fin.saidas)}</b><span>Saídas</span></div>
@@ -801,63 +918,148 @@ function openFinanceiro(obraId){
         <button class="toggle-btn" id="finTipoEntrada" type="button">⬆️ Entrada</button>
         <button class="toggle-btn" id="finTipoSaida" type="button">⬇️ Saída</button>
       </div></div>
-    <div class="field"><label for="f_categoria">Categoria *</label>
-      <select id="f_categoria" name="categoria" required></select></div>
+    <div class="field full"><label>Categoria *</label>
+      <div class="cat-grid" id="finCategorias"></div></div>
     ${field("Nova categoria (opcional)","nova_categoria","","text",'placeholder="Preencha para cadastrar outra"')}
     ${field("Data *","data",iso(new Date()),"date","required")}
     <div class="field"><label for="f_valor">Valor (US$) *</label>
       <input id="f_valor" name="valor" type="number" min="0.01" step="0.01" required placeholder="0.00"></div>
     <div class="field full"><label for="f_descricao">Descrição</label>
       <input id="f_descricao" name="descricao" placeholder="Ex.: diária do Carlos, material, recebimento do cliente…"></div>
+    <div class="field full"><label>Comprovante — foto ou PDF (opcional)</label>
+      <input type="file" id="finArquivo" accept="image/*,application/pdf" hidden>
+      <div class="file-row">
+        <button class="btn" id="finArquivoBtn" type="button">📎 Enviar foto ou PDF</button>
+        <button class="btn small danger" id="finArquivoRemover" type="button" hidden>Remover arquivo</button>
+        <span class="hint" id="finArquivoInfo"></span>
+      </div></div>
   </div>
   <div class="modal-actions">
     <button class="btn" type="button" onclick="closeModal()">Fechar</button>
-    <button class="btn primary" type="submit">Lançar</button></div></form>
+    <button class="btn primary" id="finSubmit" type="submit">Lançar</button></div></form>
   <div class="fin-list">
     ${list.length?list.map(l=>`<div class="fin-row">
       <div class="grow"><strong>${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-        <small>${fmt(l.data)} · ${l.tipo==="entrada"?"Entrada":"Saída"}${l.criado_por_email?" · lançado por "+esc(l.criado_por_email):""}</small></div>
+        <small>${fmt(l.data)} · ${l.tipo==="entrada"?"Entrada":"Saída"}${l.criado_por_email?" · lançado por "+esc(l.criado_por_email):""}${l.arquivo_path?` · 📎 ${esc(l.arquivo_nome||"comprovante")} (${formatBytes(l.arquivo_tamanho)})`:""}</small></div>
       <span class="valor ${l.tipo==="entrada"?"money-in":"money-out"}">${l.tipo==="entrada"?"+":"−"} ${money(l.valor)}</span>
-      <button class="btn small danger" type="button" title="Excluir lançamento (fica no Histórico quem apagou)"
+      ${l.arquivo_path?`<button class="btn small" type="button" onclick="verArquivoLancamento('${l.id}')">📎 Ver</button>
+      <button class="btn small" type="button" onclick="baixarArquivoLancamento('${l.id}')">⬇️ Baixar</button>`:""}
+      <button class="btn small danger" type="button" title="Excluir lançamento e o arquivo (fica no Histórico quem apagou)"
         onclick="deleteLancamento('${l.id}','${obraId}')">Excluir</button>
     </div>`).join(""):'<p class="hint" style="padding:12px 2px">Nenhum lançamento ainda nesta obra.</p>'}
   </div>`);
+  let categoriaSel=categoriasPara(tipo)[0]||"";
   const paintTipo=()=>{
     $("#finTipoEntrada").className="toggle-btn"+(tipo==="entrada"?" active-entrada":"");
     $("#finTipoSaida").className="toggle-btn"+(tipo==="saida"?" active-saida":"");
-    $("#f_categoria").innerHTML=categoriasPara(tipo)
-      .map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    const cats=categoriasPara(tipo);
+    if(!cats.includes(categoriaSel)) categoriaSel=cats[0]||"";
+    $("#finCategorias").innerHTML=cats.map(c=>
+      `<button class="cat-btn${c===categoriaSel?" active":""}" type="button" data-cat="${esc(c)}">${esc(c)}</button>`).join("");
+    $("#finCategorias").querySelectorAll("[data-cat]").forEach(btn=>{
+      btn.onclick=()=>{ categoriaSel=btn.dataset.cat; paintTipo(); };
+    });
   };
   $("#finTipoEntrada").onclick=()=>{ tipo="entrada"; paintTipo(); };
   $("#finTipoSaida").onclick=()=>{ tipo="saida"; paintTipo(); };
   paintTipo();
+  // Upload do comprovante (foto ou PDF), válido para obra e Overhead.
+  const uploadDisponivel=!!(supabaseClient && currentUser && !migrationPendingUpload);
+  const arquivoInput=$("#finArquivo"), arquivoBtn=$("#finArquivoBtn"),
+        arquivoInfo=$("#finArquivoInfo"), arquivoRemover=$("#finArquivoRemover");
+  const paintArquivo=()=>{
+    const f=arquivoInput.files?.[0];
+    arquivoRemover.hidden=!f;
+    arquivoInfo.textContent=f
+      ? `📎 ${f.name} (${formatBytes(f.size)}) — será reduzido/comprimido ao lançar.`
+      : uploadDisponivel
+        ? "Nenhum arquivo. A foto é reduzida automaticamente; PDF até 5 MB."
+        : (supabaseClient && currentUser)
+          ? "Para anexar foto/PDF, rode supabase/atualizacao-upload-lancamentos.sql no SQL Editor do Supabase."
+          : "Faça login para anexar foto/PDF.";
+  };
+  arquivoBtn.disabled=!uploadDisponivel;
+  arquivoBtn.onclick=()=>arquivoInput.click();
+  arquivoInput.onchange=()=>{
+    const f=arquivoInput.files?.[0];
+    if(f && !/^image\//.test(f.type||"") && f.type!=="application/pdf" && !/\.pdf$/i.test(f.name||"")){
+      alert("Só aceito foto (imagem) ou PDF como comprovante.");
+      arquivoInput.value="";
+    }
+    paintArquivo();
+  };
+  arquivoRemover.onclick=()=>{ arquivoInput.value=""; paintArquivo(); };
+  paintArquivo();
   $("#finForm").onsubmit=async e=>{
     e.preventDefault(); const v=formData(e.target);
     const valor=Number(v.valor);
     if(!v.data){ alert("Escolha a data do lançamento."); return; }
     if(!valor || valor<=0){ alert("Informe um valor em US$ maior que zero."); return; }
     const nova=(v.nova_categoria||"").trim();
-    const categoria=nova||v.categoria;
+    const categoria=nova||categoriaSel;
     if(!categoria){ alert("Escolha ou cadastre uma categoria."); return; }
+    const arquivo=arquivoInput.files?.[0]||null;
+    if(arquivo && !uploadDisponivel){
+      alert("O upload ainda não está ativado no banco. Rode supabase/atualizacao-upload-lancamentos.sql no SQL Editor do Supabase.");
+      return;
+    }
+    const submitBtn=$("#finSubmit");
+    submitBtn.disabled=true; submitBtn.textContent=arquivo?"Comprimindo e enviando…":"Lançando…";
+    let arquivoPath=null, arquivoMsg="";
     try{
       if(nova && !categoriasPara(tipo).some(c=>c.toLowerCase()===nova.toLowerCase())){
         await persist("categorias_financeiras",{id:uid(),tipo,nome:nova});
       }
-      await persist("lancamentos",{id:uid(),obra_id:obraId,tipo,categoria,
-        data:v.data,valor:Math.round(valor*100)/100,descricao:(v.descricao||"").trim()});
+      const lancamentoId=uid();
+      const rec={id:lancamentoId,obra_id:obraId,tipo,categoria,
+        data:v.data,valor:Math.round(valor*100)/100,descricao:(v.descricao||"").trim()};
+      if(!migrationPendingUpload){
+        rec.arquivo_path=null; rec.arquivo_nome=""; rec.arquivo_tipo=""; rec.arquivo_tamanho=0;
+      }
+      if(arquivo){
+        if(!canEdit()) throw new Error("Seu acesso é somente leitura (leitor).");
+        const prep=await prepararArquivo(arquivo);
+        arquivoPath=`${workspaceOwnerId}/${obraId}/${lancamentoId}.${prep.ext}`;
+        const {error:errUp}=await supabaseClient.storage.from("lancamentos")
+          .upload(arquivoPath,prep.blob,{contentType:prep.tipo,upsert:false});
+        if(errUp) throw new Error("Não consegui enviar o arquivo: "+(errUp.message||errUp)+
+          " (se a pasta de arquivos ainda não existe, rode supabase/atualizacao-upload-lancamentos.sql no Supabase)");
+        rec.arquivo_path=arquivoPath; rec.arquivo_nome=prep.nome;
+        rec.arquivo_tipo=prep.tipo; rec.arquivo_tamanho=prep.blob.size;
+        arquivoMsg=prep.blob.size<prep.original
+          ? ` Arquivo comprimido de ${formatBytes(prep.original)} para ${formatBytes(prep.blob.size)}.`
+          : ` Arquivo anexado (${formatBytes(prep.blob.size)}).`;
+      }
+      try{
+        await persist("lancamentos",rec);
+      }catch(err){
+        // Não deixa arquivo órfão ocupando espaço se o lançamento falhar.
+        if(arquivoPath) await supabaseClient.storage.from("lancamentos").remove([arquivoPath]).catch(()=>{});
+        throw err;
+      }
       render(); openFinanceiro(obraId);
-      notice(`${tipo==="entrada"?"Entrada":"Saída"} de <strong>${money(valor)}</strong> lançada em ${esc(o.nome)} (${esc(categoria)}).`,"ok");
-    }catch(err){ alert("Erro ao lançar: "+(err.message||err)); }
+      notice(`${tipo==="entrada"?"Entrada":"Saída"} de <strong>${money(valor)}</strong> lançada em ${esc(o.nome)} (${esc(categoria)}).${arquivoMsg}`,"ok");
+    }catch(err){
+      alert("Erro ao lançar: "+(err.message||err));
+      submitBtn.disabled=false; submitBtn.textContent="Lançar";
+    }
   };
 }
 async function deleteLancamento(id,obraId){
   const l=(data.lancamentos||[]).find(x=>x.id===id);
   if(!l) return;
-  if(!confirm(`Excluir este lançamento?\n\n${l.tipo==="entrada"?"Entrada":"Saída"} · ${l.categoria} · ${money(l.valor)} · ${fmt(l.data)}${l.descricao?"\n"+l.descricao:""}\n\nO dado sai da lista, mas quem criou e quem apagou continua no Histórico.`)) return;
+  if(!confirm(`Excluir este lançamento?\n\n${l.tipo==="entrada"?"Entrada":"Saída"} · ${l.categoria} · ${money(l.valor)} · ${fmt(l.data)}${l.descricao?"\n"+l.descricao:""}${l.arquivo_path?`\n📎 ${l.arquivo_nome||"comprovante"} — o arquivo também será apagado para liberar espaço.`:""}\n\nO dado sai da lista, mas quem criou e quem apagou continua no Histórico.`)) return;
   try{
     await removeRecord("lancamentos",id);
+    let arquivoMsg="";
+    if(l.arquivo_path && supabaseClient && currentUser){
+      const {error}=await supabaseClient.storage.from("lancamentos").remove([l.arquivo_path]);
+      arquivoMsg=error
+        ? " Atenção: não consegui apagar o arquivo do armazenamento ("+(error.message||error)+")."
+        : " O arquivo foi apagado junto, liberando espaço.";
+    }
     render(); openFinanceiro(obraId);
-    notice("Lançamento excluído. O registro de quem criou e de quem apagou ficou no <strong>Histórico</strong>.","ok");
+    notice("Lançamento excluído."+arquivoMsg+" O registro de quem criou e de quem apagou ficou no <strong>Histórico</strong>.","ok");
   }catch(err){ alert("Erro ao excluir: "+(err.message||err)); }
 }
 
