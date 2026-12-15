@@ -18,8 +18,10 @@ Aplicativo web para gerenciar obras e a semana da equipe:
   cria a conta com o e-mail que ela forneceu e uma **senha temporária**
   (gerada pelo app), já com o acesso liberado, e recebe uma mensagem pronta
   para enviar a ela. Depois de entrar, a pessoa troca a senha em
-  **Acesso da equipe → Alterar minha senha**. Se o Supabase pedir confirmação
-  de e-mail, a pessoa clica no e-mail de confirmação antes do primeiro login.
+  **Acesso da equipe → Alterar minha senha**. Sem confirmação de e-mail:
+  no painel do Supabase, em **Authentication → Providers → Email**, a opção
+  **Confirm email** fica desligada, e a pessoa entra direto com a senha
+  temporária.
 - **Histórico de alterações**: toda criação, edição e exclusão fica registrada
   no banco com quem fez e quando — e não pode ser apagada pelo app.
 

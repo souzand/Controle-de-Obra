@@ -863,12 +863,11 @@ function openCreateMemberForm(){
       const mensagem=`Olá! Cadastrei você no Controle de Obra.\n`+
         `Endereço: ${location.origin}${location.pathname}\n`+
         `E-mail: ${email}\nSenha temporária: ${senha}\n`+
-        `Se chegar um e-mail de confirmação, clique nele antes de entrar. `+
         `Depois de entrar, troque a senha em Acesso da equipe > Alterar minha senha.`;
       openModal(`<h2>✅ Pessoa cadastrada</h2>
       <p class="sub">Conta criada para <strong>${esc(email)}</strong> já com acesso à equipe.
-      Envie a mensagem abaixo para a pessoa (WhatsApp, e-mail…). Se o Supabase enviar
-      um e-mail de confirmação, ela precisa clicar nele antes do primeiro login.</p>
+      Envie a mensagem abaixo para a pessoa (WhatsApp, e-mail…). Ela entra direto
+      com o e-mail e a senha temporária, sem confirmação de e-mail.</p>
       <div class="field full"><label>Mensagem pronta para enviar</label>
         <textarea id="mensagemCadastro" readonly style="min-height:130px">${esc(mensagem)}</textarea></div>
       <div class="modal-actions">
@@ -1785,7 +1784,7 @@ function openAuth(){
       const {data:res,error}=await fn({email:v.email.trim(),password:v.password});
       if(error) throw error;
       if(mode==="signup" && !res.session){
-        alert("Conta criada. Se o Supabase pedir confirmação, abra o e-mail de confirmação e depois entre aqui.");
+        alert("Conta criada. Entre com o e-mail e a senha que você cadastrou.");
         return;
       }
       currentUser=res.user;
