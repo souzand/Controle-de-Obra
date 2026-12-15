@@ -191,7 +191,6 @@
         <div><h2>Obras</h2><p>Endereço, cliente, início, término, status e equipe alocada.</p></div>
         <div class="spacer"></div>
         <input type="search" id="searchObras" placeholder="Buscar obra, cliente ou endereço…">
-        <button class="btn" id="overheadBtn" type="button">+ Criar projeto Overhead</button>
         <button class="btn primary" id="newObraBtn" type="button">+ Nova obra</button>
       </div>
       <div id="obrasList"></div>
@@ -275,7 +274,7 @@ let exceptionFormContext = null;  // idem, na exceção de um dia
 // novas categorias podem ser cadastradas no próprio lançamento.
 const CATEGORIAS_PADRAO = {
   entrada:["Receita do Trabalho","Anteriores - Entrada/Despesa","Outros"],
-  saida:["Mão de Obra","Materiais","Combustível","Runner","Alimentação","Drywall",
+  saida:["Receita do Trabalho","Mão de Obra","Materiais","Combustível","Runner","Alimentação","Drywall",
     "Salário dono","Custos administrativos","Subcontratados","Ferramentas",
     "Troca de óleo","Licenças e Taxas","Juros","Erro/Correção",
     "Anteriores - Entrada/Despesa","Outros"]
@@ -388,7 +387,6 @@ function bindEvents(){
   $("#thisWeek").onclick=()=>{ weekStart=startOfWeek(new Date()); render(); };
   $("#daysMode").onchange=render;
   $("#newObraBtn").onclick=()=>openObraForm();
-  $("#overheadBtn").onclick=createOverheadProject;
   $("#newPessoaBtn").onclick=()=>openPessoaForm();
   $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[],bloqueios:[],lancamentos:[],categorias_financeiras:[]}; members=[]; historico=[]; workspaceOwnerId=null; myRole="dono"; notice("Você saiu. Faça login para ver os dados."); render(); };
   $("#blockDayBtn").onclick=()=>openBlockForm();
@@ -427,7 +425,7 @@ function renderStats(){
     if(list.length>0) busyPeople.add(p.id);
     if(list.some(a=>hasConflict(list,a))) conflicts++;
   }));
-  const obrasSemana=data.obras.filter(o=>overlaps(o.data_inicio,o.data_fim,weekIsoStart,weekIsoEnd) && o.status!=="concluida");
+  const obrasSemana=data.obras.filter(o=>!isOverhead(o) && overlaps(o.data_inicio,o.data_fim,weekIsoStart,weekIsoEnd) && o.status!=="concluida");
   $("#stats").innerHTML=`
     <div class="stat"><b>${obrasSemana.length}</b><span>obras ativas nesta semana</span></div>
     <div class="stat"><b>${busyPeople.size}/${activePeople.length}</b><span>pessoas alocadas nesta semana</span></div>
@@ -439,7 +437,7 @@ function renderBoard(){
   const days=visibleDays();
   $("#weekLabel").textContent=`${fmtShort(days[0])} — ${fmtShort(days[days.length-1])} de ${days[days.length-1].getFullYear()}`;
   const people=data.pessoas.filter(p=>p.ativo!==false).sort((a,b)=>a.nome.localeCompare(b.nome));
-  if(!people.length || !data.obras.length){
+  if(!people.length || !data.obras.some(o=>!isOverhead(o))){
     $("#boardWrap").innerHTML=`<div class="empty">
       <h3>Comece cadastrando ${!people.length?"as pessoas":"uma obra"}</h3>
       <p>Depois clique nos dias livres da semana para montar a agenda da equipe.</p>
@@ -495,17 +493,38 @@ function obraProgress(o){
 function renderObras(){
   const q=($("#searchObras").value||"").toLowerCase();
   const overhead=data.obras.find(isOverhead);
-  const overheadBtn=$("#overheadBtn");
-  if(overheadBtn) overheadBtn.textContent=overhead?"💰 Overhead: entradas e saídas":"+ Criar projeto Overhead";
   const list=data.obras
     .filter(o=>!q || [o.nome,o.cliente,o.endereco,o.cidade].join(" ").toLowerCase().includes(q))
     .sort((a,b)=>(isOverhead(b)-isOverhead(a)) || a.data_inicio.localeCompare(b.data_inicio));
-  $("#obrasList").innerHTML = list.length ? `<div class="grid">${list.map(o=>{
-    const team=[...new Set(data.alocacoes.filter(a=>a.obra_id===o.id).map(a=>pessoa(a.pessoa_id)?.nome).filter(Boolean))];
-    const fin=financeTotals(o.id);
-    return `<article class="card ${isOverhead(o)?"overhead":""}">
+  // Overhead é projeto fixo, sem validade: só controle de entradas/saídas.
+  // Não aparece para alocar pessoas nem como obra selecionável.
+  const overheadPlaceholder=!overhead && !q ? `<article class="card overhead">
       <div style="display:flex;gap:10px;align-items:start;justify-content:space-between">
-        <h3>${isOverhead(o)?"🏢 ":""}${esc(o.nome)}</h3><span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>
+        <h3>🏢 Overhead</h3><span class="status">Projeto fixo</span></div>
+      <p>Custos diretos da empresa, separados das obras de cliente. Sem validade — só entradas e saídas.</p>
+      <div class="card-actions">
+        <button class="btn small primary" onclick="createOverheadProject()">Criar projeto Overhead</button>
+      </div></article>` : "";
+  const cards=list.map(o=>{
+    const fin=financeTotals(o.id);
+    const finHtml=`<p>💰 Entradas <strong class="money-in">${money(fin.entradas)}</strong> ·
+         Saídas <strong class="money-out">${money(fin.saidas)}</strong> ·
+         Saldo <strong class="${fin.saldo<0?"money-out":"money-in"}">${money(fin.saldo)}</strong>
+         <span style="font-size:12px">(${fin.count} lançamento(s))</span></p>`;
+    if(isOverhead(o)){
+      return `<article class="card overhead">
+        <div style="display:flex;gap:10px;align-items:start;justify-content:space-between">
+          <h3>🏢 Overhead</h3><span class="status">Projeto fixo · sem validade</span></div>
+        <p>Custos diretos da empresa. Só controle de entradas e saídas — não aloca pessoas.</p>
+        ${finHtml}
+        <div class="card-actions">
+          <button class="btn small primary" onclick="openFinanceiro('${o.id}')">💰 Entradas e saídas</button>
+        </div></article>`;
+    }
+    const team=[...new Set(data.alocacoes.filter(a=>a.obra_id===o.id).map(a=>pessoa(a.pessoa_id)?.nome).filter(Boolean))];
+    return `<article class="card">
+      <div style="display:flex;gap:10px;align-items:start;justify-content:space-between">
+        <h3>${esc(o.nome)}</h3><span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>
       </div>
       <p>👤 Cliente: <strong>${esc(o.cliente||"—")}</strong></p>
       <p>📍 ${esc(o.endereco||"Endereço não informado")}${o.cidade?" · "+esc(o.cidade):""}</p>
@@ -513,10 +532,7 @@ function renderObras(){
       ${o.observacoes?`<p>${esc(o.observacoes)}</p>`:""}
       <div class="progress"><i style="width:${obraProgress(o)}%;background:${esc(o.cor||COLORS[0])}"></i></div>
       <p style="font-size:12.5px">${obraProgress(o)}% do prazo decorrido</p>
-      <p>💰 Entradas <strong class="money-in">${money(fin.entradas)}</strong> ·
-         Saídas <strong class="money-out">${money(fin.saidas)}</strong> ·
-         Saldo <strong class="${fin.saldo<0?"money-out":"money-in"}">${money(fin.saldo)}</strong>
-         <span style="font-size:12px">(${fin.count} lançamento(s))</span></p>
+      ${finHtml}
       <div class="chips">${team.length?team.map(n=>`<span class="chip">👷 ${esc(n)}</span>`).join(""):'<span class="chip">Ninguém alocado ainda</span>'}</div>
       <div class="card-actions">
         <button class="btn small primary" onclick="openFinanceiro('${o.id}')">💰 Entradas e saídas</button>
@@ -524,10 +540,11 @@ function renderObras(){
         <button class="btn small" onclick="openAllocForm(null,null,null,'${o.id}')">Alocar pessoa</button>
         <button class="btn small danger" onclick="deleteRecord('obras','${o.id}','esta obra, suas alocações e seus lançamentos')">Excluir</button>
       </div></article>`;
-  }).join("")}</div>`
-  : `<div class="empty"><h3>Nenhuma obra cadastrada</h3><p>Cadastre a primeira obra com endereço e datas, ou crie o projeto Overhead para os custos diretos da empresa.</p>
-     <button class="btn primary" onclick="openObraForm()">+ Nova obra</button>
-     <button class="btn" onclick="createOverheadProject()">+ Criar projeto Overhead</button></div>`;
+  }).join("");
+  $("#obrasList").innerHTML = (list.length || overheadPlaceholder)
+    ? `<div class="grid">${overheadPlaceholder}${cards}</div>`
+    : `<div class="empty"><h3>Nenhuma obra encontrada</h3><p>Cadastre uma obra com endereço e datas.</p>
+       <button class="btn primary" onclick="openObraForm()">+ Nova obra</button></div>`;
 }
 
 async function createOverheadProject(){
@@ -917,8 +934,9 @@ function openObraForm(id=null,hooks=null){
 
 function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null){
   if(!data.pessoas.length){ alert("Cadastre uma pessoa primeiro."); openPessoaForm(); return; }
-  if(!data.obras.length){
-    alert("Cadastre uma obra primeiro.");
+  const obrasAlocaveis=data.obras.filter(o=>!isOverhead(o)); // Overhead não aloca pessoas
+  if(!obrasAlocaveis.length){
+    alert("Cadastre uma obra primeiro. (O Overhead é só para entradas e saídas.)");
     openObraForm(null,{onSaved:saved=>openAllocForm(id,pessoaId,dayIso,saved.id,preset)});
     return;
   }
@@ -926,7 +944,8 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
   const start=preset?.data_inicio||a?.data_inicio||dayIso||iso(new Date());
   const end=preset?.data_fim||a?.data_fim||dayIso||start;
   const selPessoa=preset?.pessoa_id||a?.pessoa_id||pessoaId||data.pessoas[0].id;
-  const selObra=preset?.obra_id||obraId||a?.obra_id||data.obras[0].id;
+  const wantedObra=preset?.obra_id||obraId||a?.obra_id;
+  const selObra=obrasAlocaveis.some(o=>o.id===wantedObra)?wantedObra:obrasAlocaveis[0].id;
   const clickedDay=a && dayIso && dayIso>=a.data_inicio && dayIso<=a.data_fim ? dayIso : a?.data_inicio;
   allocFormContext={id,clickedDay};
   openModal(`<h2>${id?"Editar alocação":"Alocar pessoa em uma obra"}</h2>
@@ -936,7 +955,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
       ${data.pessoas.filter(p=>p.ativo!==false).map(p=>`<option value="${p.id}" ${p.id===selPessoa?"selected":""}>${esc(p.nome)}${p.funcao?" — "+esc(p.funcao):""}</option>`).join("")}
     </select></div>
     <div class="field"><label for="f_obra_id">Obra *</label><select id="f_obra_id" name="obra_id" required>
-      ${data.obras.map(o=>`<option value="${o.id}" ${o.id===selObra?"selected":""}>${esc(o.nome)} (${fmt(o.data_inicio)} → ${fmt(o.data_fim)})</option>`).join("")}
+      ${obrasAlocaveis.map(o=>`<option value="${o.id}" ${o.id===selObra?"selected":""}>${esc(o.nome)} (${fmt(o.data_inicio)} → ${fmt(o.data_fim)})</option>`).join("")}
     </select>
       <button class="btn small" type="button" onclick="createObraFromAlloc()">+ Nova obra</button></div>
     ${field("Primeiro dia *","data_inicio",start,"date","required")}
@@ -947,9 +966,6 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
       <button class="btn small" type="button" onclick="setAllocTime('07:00','11:00')">🌅 Manhã 07:00–11:00</button>
       <button class="btn small" type="button" onclick="setAllocTime('11:00','15:00')">🌇 Tarde 11:00–15:00</button>
       <button class="btn small" type="button" onclick="setAllocTime('','')">Dia todo</button></span></div>
-    <div class="field"><label for="f_hora_extra">Hora extra</label>
-      <select id="f_hora_extra" name="hora_extra">${horaExtraOptions(preset?.hora_extra??a?.hora_extra??0)}</select>
-      <span class="hint">Se a hora extra foi só num dia de um período longo, use “Alterar só um dia”.</span></div>
     <div class="field full"><label for="f_observacoes">Observações</label>
       <textarea id="f_observacoes" name="observacoes" placeholder="Tarefa da pessoa nesses dias…">${esc(preset?.observacoes??a?.observacoes??"")}</textarea></div>
   </div>
@@ -958,6 +974,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     ${id?`<button class="btn" type="button" onclick="openAllocExceptionForm('${id}','${clickedDay}')">✂️ Alterar só um dia</button>`:""}
     ${id?`<button class="btn danger" type="button" onclick="deleteRecord('alocacoes','${id}','esta alocação').then(closeModal)">Remover alocação</button>`:""}
     <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    ${id?`<button class="btn" type="button" onclick="openHoraExtraForm('${id}','${clickedDay}')">⏱️ Hora extra</button>`:""}
     <button class="btn primary" type="submit">Salvar alocação</button></div></form>`);
   const form=$("#allocForm");
   const check=()=>{
@@ -997,14 +1014,11 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     if(migrationPendingBloqueios && v.hora_inicio){
       alert("Para salvar horários, rode primeiro o arquivo supabase/atualizacao-bloqueios-e-horarios.sql no SQL Editor do Supabase."); return;
     }
-    if(migrationPendingFinanceiro && Number(v.hora_extra||0)>0){
-      alert("Para salvar hora extra, rode primeiro o arquivo supabase/atualizacao-financeiro-e-hora-extra.sql no SQL Editor do Supabase."); return;
-    }
     try{
       const rec={id:id||uid(),pessoa_id:v.pessoa_id,obra_id:v.obra_id,
         data_inicio:v.data_inicio,data_fim:v.data_fim,observacoes:v.observacoes.trim()};
       if(!migrationPendingBloqueios){ rec.hora_inicio=v.hora_inicio||null; rec.hora_fim=v.hora_fim||null; }
-      if(!migrationPendingFinanceiro) rec.hora_extra=Number(v.hora_extra||0);
+      if(!migrationPendingFinanceiro) rec.hora_extra=Number(a?.hora_extra||0);
       await persist("alocacoes",rec);
       closeModal(); notice("Alocação salva na agenda.","ok"); render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
@@ -1071,11 +1085,11 @@ function openAllocExceptionForm(id,dayIso=null,preset=null){
   const p=pessoa(a.pessoa_id), o=obra(a.obra_id);
   const day=preset?.dia || (dayIso && dayIso>=a.data_inicio && dayIso<=a.data_fim ? dayIso : a.data_inicio);
   exceptionFormContext={id,day};
-  const otherObra=data.obras.find(x=>x.id!==a.obra_id);
+  const otherObra=data.obras.find(x=>x.id!==a.obra_id && !isOverhead(x));
   const firstStart=(preset?.inicio1??a.hora_inicio??"07:00").slice(0,5);
   let firstEnd=preset?.fim1 || (a.hora_fim && a.hora_fim.slice(0,5)<="11:00" ? a.hora_fim.slice(0,5) : "11:00");
   if(firstEnd<=firstStart) firstEnd="11:00";
-  const obraOptions=sel=>data.obras.map(x=>
+  const obraOptions=sel=>data.obras.filter(x=>!isOverhead(x)).map(x=>
     `<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.nome)}</option>`).join("");
   openModal(`<h2>✂️ Alterar só um dia</h2>
   <p class="sub"><strong>${esc(p?.nome||"Pessoa")}</strong> está em <strong>${esc(o?.nome||"obra")}</strong>
@@ -1096,9 +1110,6 @@ function openAllocExceptionForm(id,dayIso=null,preset=null){
       <button class="btn small" type="button" onclick="createObraFromException('obra2')">+ Nova obra</button></div>
     ${field("Segunda parte — início","inicio2",preset?.inicio2||"11:00","time")}
     ${field("Segunda parte — fim","fim2",preset?.fim2||"15:00","time")}
-    <div class="field"><label for="f_hora_extra_dia">Hora extra nesse dia</label>
-      <select id="f_hora_extra_dia" name="hora_extra_dia">${horaExtraOptions(preset?.hora_extra_dia??a.hora_extra??0)}</select>
-      <span class="hint">Ex.: trabalhou o dia normal e fez 1h a mais — escolha aqui.</span></div>
     <div class="field full"><label for="f_obs_excecao">Observações desse dia</label>
       <textarea id="f_obs_excecao" name="obs_excecao" placeholder="Ex.: só nesse dia vai à tarde para a outra obra…">${esc(preset?.obs_excecao??a.observacoes??"")}</textarea>
       <span class="hint">Sem horário numa parte = dia todo (aí não cabe segunda parte).</span></div>
@@ -1128,9 +1139,6 @@ function openAllocExceptionForm(id,dayIso=null,preset=null){
     if(migrationPendingBloqueios && rawParts.some(part=>part.hora_inicio)){
       alert("Para salvar horários, rode primeiro o arquivo supabase/atualizacao-bloqueios-e-horarios.sql no SQL Editor do Supabase."); return;
     }
-    if(migrationPendingFinanceiro && Number(v.hora_extra_dia||0)>0){
-      alert("Para salvar hora extra, rode primeiro o arquivo supabase/atualizacao-financeiro-e-hora-extra.sql no SQL Editor do Supabase."); return;
-    }
     const clash=data.alocacoes.filter(x=>x.id!==a.id && x.pessoa_id===a.pessoa_id &&
       x.data_inicio<=dia && x.data_fim>=dia && rawParts.some(part=>timesOverlap(x,part)));
     if(clash.length){
@@ -1139,35 +1147,25 @@ function openAllocExceptionForm(id,dayIso=null,preset=null){
         `. Ajuste os horários ou edite aquela alocação.`); return;
     }
     const parts=rawParts.map((part,i)=>({...part,
-      hora_extra:i===0?Number(v.hora_extra_dia||0):0,
+      hora_extra:i===0?Number(a.hora_extra||0):0,
       observacoes:(v.obs_excecao||"").trim()}));
     const plan=planAllocException(a,dia,parts);
     const kept=[];
     if(plan.before) kept.push(`${fmt(plan.before.data_inicio)} → ${fmt(plan.before.data_fim)}`);
     if(plan.after) kept.push(`${fmt(plan.after.data_inicio)} → ${fmt(plan.after.data_fim)}`);
-    const dayDesc=parts.map(part=>`${obra(part.obra_id)?.nome||"obra"} (${timeLabel(part)})`).join(" + ")+
-      (Number(v.hora_extra_dia||0)?` · ⏱️ ${horaExtraLabel(v.hora_extra_dia)}`:"");
+    const dayDesc=parts.map(part=>`${obra(part.obra_id)?.nome||"obra"} (${timeLabel(part)})`).join(" + ");
     if(!confirm(`Alterar só o dia ${fmt(dia)}?\n\nNesse dia: ${dayDesc}.\n`+
       (kept.length?`Os demais dias (${kept.join(" e ")}) continuam em ${o?.nome||"obra atual"} (${timeLabel(a)}), sem alteração.`:"")))
       return;
-    const created=[]; let updated=false;
     try{
-      await persist("alocacoes",plan.firstUpdate); updated=true;
-      for(const rec of plan.inserts){ await persist("alocacoes",rec); created.push(rec.id); }
+      await applyAllocPlan(plan,a);
       closeModal();
       notice(`Só o dia ${fmt(dia)} foi alterado: ${esc(dayDesc)}. Os demais dias continuam como estavam.`,"ok");
       render();
     }catch(err){
       console.error(err);
-      // Desfaz o que já entrou e restaura a alocação original inteira.
-      let restored=false;
-      try{
-        for(const cid of created) await removeRecord("alocacoes",cid);
-        if(updated) await persist("alocacoes",allocClean(a));
-        restored=true;
-      }catch(rollbackErr){ console.error(rollbackErr); }
       alert("Erro ao salvar: "+(err.message||err)+
-        (restored?" A alocação original foi restaurada, sem alteração.":" Confira a agenda antes de tentar de novo."));
+        (err.restored?" A alocação original foi restaurada, sem alteração.":" Confira a agenda antes de tentar de novo."));
       render();
     }
   };
@@ -1181,6 +1179,76 @@ function createObraFromException(targetField){
     onSaved:saved=>openAllocExceptionForm(ctx.id,ctx.day,{...snapshot,[targetField]:saved.id}),
     onCancel:()=>openAllocExceptionForm(ctx.id,ctx.day,snapshot)
   });
+}
+
+/* Aplica a divisão de uma alocação (antes / dia / depois). Se algo falhar
+   no meio, desfaz o que entrou e restaura a alocação original inteira. */
+async function applyAllocPlan(plan,original){
+  const created=[]; let updated=false;
+  try{
+    await persist("alocacoes",plan.firstUpdate); updated=true;
+    for(const rec of plan.inserts){ await persist("alocacoes",rec); created.push(rec.id); }
+  }catch(err){
+    let restored=false;
+    try{
+      for(const cid of created) await removeRecord("alocacoes",cid);
+      if(updated) await persist("alocacoes",allocClean(original));
+      restored=true;
+    }catch(rollbackErr){ console.error(rollbackErr); }
+    err.restored=restored;
+    throw err;
+  }
+}
+
+/* ---------- Hora extra: botão ao lado de "Salvar alocação" ----------
+   Clica, escolhe na lista e salva. Vale só para o dia que foi aberto,
+   mesmo que a alocação cubra vários dias — os demais não mudam. */
+function openHoraExtraForm(id,dayIso=null){
+  const a=data.alocacoes.find(x=>x.id===id);
+  if(!a){ alert("Alocação não encontrada. Recarregue a página."); return; }
+  if(supabaseClient && currentUser && migrationPendingFinanceiro){
+    alert("Para salvar hora extra, rode primeiro o arquivo supabase/atualizacao-financeiro-e-hora-extra.sql no SQL Editor do Supabase.");
+    return;
+  }
+  const p=pessoa(a.pessoa_id), o=obra(a.obra_id);
+  const day=dayIso && dayIso>=a.data_inicio && dayIso<=a.data_fim ? dayIso : a.data_inicio;
+  openModal(`<h2>⏱️ Hora extra</h2>
+  <p class="sub"><strong>${esc(p?.nome||"Pessoa")}</strong> em <strong>${esc(o?.nome||"obra")}</strong>,
+  dia <strong>${fmt(day)}</strong> (${esc(timeLabel(a))}).
+  Escolha a hora extra e salve — vale <strong>só para esse dia</strong>, os demais dias não mudam.</p>
+  <form id="horaExtraForm"><div class="form">
+    <div class="field full"><label for="f_hora_extra_valor">Hora extra do dia ${fmt(day)}</label>
+      <select id="f_hora_extra_valor" name="hora_extra">${horaExtraOptions(a.hora_extra||0)}</select></div>
+  </div>
+  <div class="modal-actions">
+    <button class="btn" type="button" onclick="openAllocForm('${a.id}',null,'${day}')">Voltar</button>
+    <button class="btn primary" type="submit">Salvar hora extra</button></div></form>`);
+  $("#horaExtraForm").onsubmit=async e=>{
+    e.preventDefault();
+    const valor=Number(formData(e.target).hora_extra||0);
+    try{
+      if(a.data_inicio===a.data_fim){
+        await persist("alocacoes",allocClean(a,{hora_extra:valor}));
+      }else{
+        // Divide a alocação: antes/depois intactos, só o dia aberto muda.
+        const plan=planAllocException(a,day,[{
+          obra_id:a.obra_id,
+          hora_inicio:a.hora_inicio||null,hora_fim:a.hora_fim||null,
+          hora_extra:valor,observacoes:a.observacoes||""
+        }]);
+        await applyAllocPlan(plan,a);
+      }
+      closeModal(); render();
+      notice(valor
+        ? `⏱️ ${esc(horaExtraLabel(valor))} salva para <strong>${esc(p?.nome||"")}</strong> só no dia ${fmt(day)}. Os demais dias não mudaram.`
+        : `Hora extra removida do dia ${fmt(day)} para <strong>${esc(p?.nome||"")}</strong>.`,"ok");
+    }catch(err){
+      console.error(err);
+      alert("Erro ao salvar a hora extra: "+(err.message||err)+
+        (err.restored?" A alocação original foi restaurada, sem alteração.":""));
+      render();
+    }
+  };
 }
 
 /* ---------- Bloqueio de dia (holiday, folga...) ---------- */
@@ -1230,7 +1298,7 @@ function exportWeekExcel(){
       (byObra[a.obra_id]=byObra[a.obra_id]||[]).push(a);
     });
     Object.entries(byObra).forEach(([obraId,list])=>{
-      const o=obra(obraId); if(!o) return;
+      const o=obra(obraId); if(!o || isOverhead(o)) return;
       const sorted=list.slice().sort((x,y)=>(x.hora_inicio||"00:00").localeCompare(y.hora_inicio||"00:00"));
       rows.push({
         "Data":fmt(dayIso),

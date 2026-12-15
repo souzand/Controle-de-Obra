@@ -110,11 +110,11 @@ Uma alocação pode ser mais curta que a obra (ex.: a pessoa só vai de quarta a
   horários sobrepostos **não salvam** — a mesma pessoa não pode ser
   alocada duas vezes no mesmo horário, nem na mesma obra (trava no app
   e no banco de dados).
-- **⏱️ Hora extra**: lista suspensa na alocação (0, 30min, 1h, 1h30…)
-  para registrar depois, ex.: trabalhou o dia normal ontem e fez 1h a
-  mais. Em período longo, use "Alterar só um dia" para a hora extra
-  ficar só naquele dia. Aparece na agenda e na coluna "Horas extras"
-  do Excel.
+- **⏱️ Hora extra**: botão ao lado de "Salvar alocação" na janela de
+  editar a alocação. Clica, escolhe na lista (30min, 1h, 1h30…) e
+  salva — vale **só para o dia que foi aberto**, mesmo em alocação de
+  vários dias (os demais não mudam). Aparece na agenda e na coluna
+  "Horas extras" do Excel.
 - **+ Nova obra na alocação**: dentro da janela de alocar/editar (e na
   exceção de um dia) dá para criar a obra na hora; ao salvar, volta
   para a alocação com a obra nova já selecionada, sem perder o que já
@@ -133,13 +133,16 @@ Para ativar bloqueio/horários num banco já existente, rode
 
 ## Entradas, saídas e projeto Overhead
 
-- **🏢 Projeto Overhead**: botão em Obras cria o projeto "Overhead" para
-  lançar os custos diretos da empresa, separados das obras de cliente.
+- **🏢 Projeto Overhead**: projeto fixo no topo de Obras, **sem
+  validade**, só para lançar os custos diretos da empresa. Não aparece
+  como obra selecionável nem para alocar pessoas — só tem entradas e
+  saídas.
 - **💰 Entradas e saídas** em cada obra: botão de **Entrada** ou
   **Saída**, categoria, data, valor em **US$** e descrição. O cartão da
   obra mostra entradas, saídas e saldo.
 - **Categorias padrão** (as da planilha da Innova): Entrada — Receita do
-  Trabalho, Anteriores - Entrada/Despesa, Outros. Saída — Mão de Obra,
+  Trabalho, Anteriores - Entrada/Despesa, Outros. Saída — Receita do
+  Trabalho, Mão de Obra,
   Materiais, Combustível, Runner, Alimentação, Drywall, Salário dono,
   Custos administrativos, Subcontratados, Ferramentas, Troca de óleo,
   Licenças e Taxas, Juros, Erro/Correção, Anteriores -
