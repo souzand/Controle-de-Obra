@@ -1356,7 +1356,9 @@ async function openMovimentacaoForm(id=null){
   if(id && !atual){ alert("Registro não encontrado. Recarregue a página."); return; }
   let tipo=atual?.tipo||"saida";
   const obrasOrdenadas=[...data.obras].sort((a,b)=>
-    (isOverhead(b)-isOverhead(a)) || a.nome.localeCompare(b.nome));
+    (isOverhead(b)-isOverhead(a)) ||
+    ((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9)) ||
+    a.nome.localeCompare(b.nome));
   if(!obrasOrdenadas.length){
     alert("Cadastre uma obra primeiro (aba Obras).");
     view="obras"; render(); return;
@@ -1373,8 +1375,9 @@ async function openMovimentacaoForm(id=null){
       </div></div>
     <div class="field full"><label for="f_mov_obra">Overhead ou obra *</label>
       <select id="f_mov_obra" name="obra_id" required>
-        ${obrasOrdenadas.map(o=>`<option value="${o.id}" ${o.id===obraSel?"selected":""}>${esc(o.nome)}</option>`).join("")}
-      </select></div>
+        ${obrasOrdenadas.map(o=>`<option value="${o.id}" ${o.id===obraSel?"selected":""}>${esc(o.nome)}${!isOverhead(o)&&o.status!=="andamento"?" — "+(STATUS[o.status]||o.status):""}</option>`).join("")}
+      </select>
+      <span class="hint">Entrada e saída só para obra <strong>em andamento</strong> (e Overhead). Planejada, pausada e concluída aparecem na lista, mas não aceitam lançamento.</span></div>
     <div class="field full"><label for="f_mov_categoria">Categoria *</label>
       <div class="file-row">
         <select id="f_mov_categoria" name="categoria" required style="flex:1;min-width:200px"></select>
@@ -1478,6 +1481,11 @@ async function openMovimentacaoForm(id=null){
     e.preventDefault(); const v=formData(e.target);
     const categoria=(v.categoria||"").trim();
     if(!v.obra_id){ alert("Escolha Overhead ou uma obra."); return; }
+    const obraLanc=obra(v.obra_id);
+    if(obraLanc && !isOverhead(obraLanc) && obraLanc.status!=="andamento" && v.obra_id!==atual?.obra_id){
+      alert(`A obra "${obraLanc.nome}" está ${STATUS[obraLanc.status]||obraLanc.status}. Entrada e saída só podem ser lançadas em obra em andamento (ou Overhead). Altere o registro da obra para "Em andamento" primeiro.`);
+      return;
+    }
     if(!categoria){ alert("Escolha ou cadastre uma categoria."); return; }
     const arquivo=arquivoInput.files?.[0]||null;
     if(arquivo && !uploadDisponivel){

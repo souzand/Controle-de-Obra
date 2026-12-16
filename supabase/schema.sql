@@ -989,3 +989,32 @@ drop trigger if exists alocacoes_validar_obra on public.alocacoes;
 create trigger alocacoes_validar_obra
   before insert or update on public.alocacoes
   for each row execute function public.validar_alocacao_na_obra();
+
+-- 8) Trava: entrada/saída só em obra em andamento (Overhead pode).
+-- Editar um lançamento antigo sem trocar de obra continua permitido.
+create or replace function public.validar_lancamento_na_obra()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  ob record;
+begin
+  select * into ob from public.obras where id = new.obra_id;
+  if not found then
+    return new;
+  end if;
+  if lower(trim(ob.nome)) <> 'overhead' and ob.status <> 'andamento'
+     and (TG_OP = 'INSERT' or new.obra_id is distinct from old.obra_id) then
+    raise exception 'A obra % nao esta em andamento (status %). Entrada e saida so em obra em andamento ou Overhead.',
+      ob.nome, ob.status;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists lancamentos_validar_obra on public.lancamentos;
+create trigger lancamentos_validar_obra
+  before insert or update on public.lancamentos
+  for each row execute function public.validar_lancamento_na_obra();
