@@ -119,6 +119,18 @@
   .fin-row small{display:block;color:var(--muted);margin-top:2px;line-height:1.35}
   .fin-row .valor{font-weight:800;white-space:nowrap}
   .file-row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+  .add-part{width:100%;border:1.5px dashed #93c5fd;background:#eff6ff;color:#1d4ed8;border-radius:10px;font-weight:700;padding:8px;margin-top:2px}
+  .add-part:hover{background:#dbeafe}
+  .order-btns{display:inline-flex;gap:4px;margin-left:8px;vertical-align:middle}
+  .order-btns button{border:1px solid var(--line);background:#fff;border-radius:7px;padding:2px 8px;font-weight:800;color:var(--muted)}
+  .day-sort{display:block;margin-top:6px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:4px 8px;font-size:12px;font-weight:700;color:var(--muted)}
+  .day-sort.active{background:#111827;color:#fff;border-color:#111827}
+  .subcat{margin:8px 0 0 14px;padding:9px 12px;border-left:3px solid var(--brand);background:#fff7ed;border-radius:0 10px 10px 0}
+  .prazo-row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid var(--line)}
+  .prazo-row .grow{flex:1;min-width:220px}
+  .dias-faltam{font-weight:800;font-size:17px;white-space:nowrap}
+  .relatorio{background:#f8fafc;border:1px solid var(--line);border-radius:11px;padding:11px 13px;margin-top:10px}
+  .relatorio p{margin:3px 0}
   .legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:13px;padding:12px 16px;border-top:1px solid var(--line)}
   footer{max-width:1440px;margin:auto;padding:0 20px 28px;color:var(--muted);font-size:13px;line-height:1.6}
   @media(max-width:640px){main{padding:14px}.form{grid-template-columns:1fr}.week-label{min-width:0;width:100%}.title p{display:none}}
@@ -146,6 +158,8 @@
     <button class="tab active" data-view="semana" type="button">📅 Semana da equipe</button>
     <button class="tab" data-view="obras" type="button">🏠 Obras</button>
     <button class="tab" data-view="pessoas" type="button">👷 Pessoas</button>
+    <button class="tab" data-view="subcontratados" type="button">🤝 Subcontratados</button>
+    <button class="tab" data-view="prazos" type="button">⏳ Prazos</button>
     <button class="tab" data-view="movimentacao" type="button">💰 Movimentação</button>
     <button class="tab" data-view="equipe" type="button">🔑 Acesso da equipe</button>
     <button class="tab" data-view="historico" type="button">🕘 Histórico</button>
@@ -158,7 +172,7 @@
       <div class="panel-head">
         <div>
           <h2>Quem está onde, dia a dia</h2>
-          <p>Clique em um dia <strong>livre</strong> para encaixar a pessoa em uma obra. Clique em uma obra alocada para editar ou remover.</p>
+          <p>Clique em um dia <strong>livre</strong> para encaixar em uma obra. Se só tiver manhã (ou só tarde), use o botão <strong>+ Tarde</strong> / <strong>+ Manhã</strong> na própria célula. Use as setas ↑ ↓ ao lado do nome para ordenar do seu jeito.</p>
         </div>
         <div class="spacer"></div>
         <div class="week-nav">
@@ -171,6 +185,9 @@
             <option value="5">Segunda a sexta</option>
             <option value="7">Semana inteira</option>
           </select>
+          <button class="btn" id="boardPessoasBtn" type="button">👷 Pessoas</button>
+          <button class="btn" id="boardSubsBtn" type="button">🤝 Subcontratados</button>
+          <button class="btn" id="orderByPersonBtn" type="button" style="display:none">Ordenar por pessoa</button>
           <button class="btn" id="blockDayBtn" type="button">🚫 Bloquear dia</button>
           <button class="btn" id="exportExcelBtn" type="button">📊 Exportar Excel</button>
           <button class="btn" onclick="window.print()" type="button">🖨️ Imprimir</button>
@@ -179,7 +196,7 @@
       <div class="board-wrap" id="boardWrap"></div>
       <div class="legend">
         <span>🟩 <strong>Livre</strong> = dia vazio, dá para encaixar um novo projeto</span>
-        <span>⛔ Mesmo horário duas vezes não salva — nem em outra obra, nem na mesma (manhã numa e tarde noutra pode)</span>
+        <span>⛔ Mesmo período duas vezes não salva — manhã numa obra e tarde noutra pode; manhã + tarde na mesma obra vira dia todo</span>
         <span>🚫 Dia bloqueado (holiday, folga…) mostra o motivo e quem bloqueou</span>
         <span>As datas da alocação podem ser menores que as datas da obra.</span>
       </div>
@@ -200,6 +217,14 @@
           <option value="pausada">Pausada</option>
           <option value="concluida">Concluída</option>
         </select>
+        <select id="ordenarObras" aria-label="Ordenar obras">
+          <option value="padrao">Ordenar: padrão</option>
+          <option value="cadastro_antiga">Cadastro: mais antiga</option>
+          <option value="cadastro_recente">Cadastro: mais recente</option>
+          <option value="nome">Nome (A–Z)</option>
+          <option value="valor_maior">Valor: maior primeiro</option>
+          <option value="valor_menor">Valor: menor primeiro</option>
+        </select>
         <button class="btn primary" id="newObraBtn" type="button">+ Nova obra</button>
       </div>
       <div id="obrasList"></div>
@@ -217,6 +242,27 @@
       <div id="pessoasList"></div>
     </div>
   </section>
+  <section id="view-subcontratados" style="display:none">
+    <div class="panel">
+      <div class="panel-head">
+        <div><h2>Subcontratados</h2><p>Empresas ou pessoas contratadas para fazer o trabalho. Valor total, pago e restante somam sozinhos a partir das obras e das saídas na Movimentação.</p></div>
+        <div class="spacer"></div>
+        <input type="search" id="searchSubs" placeholder="Buscar subcontratado…">
+        <button class="btn primary" id="newSubBtn" type="button">+ Novo subcontratado</button>
+      </div>
+      <div id="subsList"></div>
+    </div>
+  </section>
+
+  <section id="view-prazos" style="display:none">
+    <div class="panel">
+      <div class="panel-head">
+        <div><h2>Prazos das obras</h2><p>Quando cada obra termina, quantos dias faltam e quem é o subcontratado dela.</p></div>
+      </div>
+      <div id="prazosList"></div>
+    </div>
+  </section>
+
   <section id="view-movimentacao" style="display:none">
     <div class="panel">
       <div class="panel-head">
@@ -292,13 +338,17 @@ localStorage.removeItem("obra_supabase_config");
 const config = DEFAULT_SUPABASE_CONFIG;
 let supabaseClient = null;
 let currentUser = null;
-let data = JSON.parse(localStorage.getItem("obra_data_v1") || '{"pessoas":[],"obras":[],"alocacoes":[],"bloqueios":[],"lancamentos":[],"categorias_financeiras":[]}');
+let data = JSON.parse(localStorage.getItem("obra_data_v1") || '{"pessoas":[],"obras":[],"alocacoes":[],"bloqueios":[],"lancamentos":[],"categorias_financeiras":[],"subcontratados":[]}');
 data.bloqueios = data.bloqueios || [];
 data.lancamentos = data.lancamentos || [];
 data.categorias_financeiras = data.categorias_financeiras || [];
+data.subcontratados = data.subcontratados || [];
 let migrationPendingBloqueios = false;
 let migrationPendingFinanceiro = false;
 let migrationPendingUpload = false;
+let migrationPendingPacote = false; // períodos/subcontratados/valores
+let boardSubject = "pessoas";       // pessoas | subcontratados
+let boardSortDay = null;            // dia (iso) ordenado por obra, ou null = ordem manual
 let allocFormContext = null;      // para voltar à alocação depois de criar obra
 let exceptionFormContext = null;  // idem, na exceção de um dia
 // Categorias da Movimentação: lista única para entrada e saída
@@ -334,10 +384,61 @@ function overlaps(aStart,aEnd,bStart,bEnd){ return aStart <= bEnd && bStart <= a
 function saveLocal(){ localStorage.setItem("obra_data_v1", JSON.stringify(data)); }
 function notice(msg,type=""){ $("#notice").innerHTML = msg ? `<div class="notice ${type}">${msg}</div>` : ""; }
 function pessoa(id){ return data.pessoas.find(p=>p.id===id); }
+function subcontratado(id){ return (data.subcontratados||[]).find(x=>x.id===id); }
 function obra(id){ return data.obras.find(o=>o.id===id); }
+/* Períodos no lugar de horários: manhã, tarde ou dia todo. */
+const PERIODOS={manha:"🌅 Manhã",tarde:"🌇 Tarde",dia_todo:"Dia todo"};
+const PERIODO_ORDEM={manha:0,dia_todo:1,tarde:2};
+function periodoDe(a){
+  if(a?.periodo) return a.periodo;
+  if(!a?.hora_inicio) return "dia_todo";
+  return String(a.hora_inicio).slice(0,5)<"11:00" ? "manha" : "tarde";
+}
+function periodoLabel(a){ return PERIODOS[periodoDe(a)]||"Dia todo"; }
+function periodosSobrepoem(pa,pb){ return pa==="dia_todo" || pb==="dia_todo" || pa===pb; }
+function periodoHoras(periodo){ // compatível com o banco antes da atualização
+  return periodo==="manha" ? {hora_inicio:"07:00",hora_fim:"11:00"}
+       : periodo==="tarde" ? {hora_inicio:"11:00",hora_fim:"15:00"}
+       : {hora_inicio:null,hora_fim:null};
+}
 function allocsOn(pessoaId, dayIso){
   return data.alocacoes.filter(a=>a.pessoa_id===pessoaId && a.data_inicio<=dayIso && a.data_fim>=dayIso)
-    .sort((x,y)=>(x.hora_inicio||"00:00").localeCompare(y.hora_inicio||"00:00"));
+    .sort((x,y)=>PERIODO_ORDEM[periodoDe(x)]-PERIODO_ORDEM[periodoDe(y)]);
+}
+function allocsSubOn(subId, dayIso){
+  return data.alocacoes.filter(a=>a.subcontratado_id===subId && a.data_inicio<=dayIso && a.data_fim>=dayIso)
+    .sort((x,y)=>PERIODO_ORDEM[periodoDe(x)]-PERIODO_ORDEM[periodoDe(y)]);
+}
+function ordemManual(a,b){
+  const oa=a.ordem==null?Number.MAX_SAFE_INTEGER:Number(a.ordem);
+  const ob=b.ordem==null?Number.MAX_SAFE_INTEGER:Number(b.ordem);
+  return (oa-ob) || String(a.nome||"").localeCompare(String(b.nome||""));
+}
+/* Contas da obra: total a receber, entradas, saídas, subcontratado e
+   quanto fica para a empresa. */
+function obraFinanceiro(o){
+  const lancs=(data.lancamentos||[]).filter(l=>l.obra_id===o.id);
+  const entradas=lancs.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
+  const saidas=lancs.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
+  const valorObra=Number(o.valor||0), extra=Number(o.valor_extra||0);
+  const totalReceber=valorObra>0 ? valorObra+extra : entradas;
+  const valorSub=Number(o.valor_subcontratado||0);
+  const pagoSub=o.subcontratado_id
+    ? lancs.filter(l=>l.tipo==="saida" && l.subcontratado_id===o.subcontratado_id)
+        .reduce((t,l)=>t+Number(l.valor||0),0) : 0;
+  const outrasSaidas=saidas-pagoSub;
+  return {entradas,saidas,valorObra,extra,totalReceber,valorSub,pagoSub,
+    restanteSub:valorSub-pagoSub,outrasSaidas,
+    faltaReceber:Math.max(0,totalReceber-entradas),
+    ficaEmpresa:totalReceber-valorSub-outrasSaidas};
+}
+function subTotais(subId){
+  const total=data.obras.filter(o=>o.subcontratado_id===subId)
+    .reduce((t,o)=>t+Number(o.valor_subcontratado||0),0);
+  const pago=(data.lancamentos||[])
+    .filter(l=>l.tipo==="saida" && l.subcontratado_id===subId)
+    .reduce((t,l)=>t+Number(l.valor||0),0);
+  return {total,pago,restante:total-pago};
 }
 function blocksOn(pessoaId, dayIso){
   return (data.bloqueios||[]).filter(b=>b.data_inicio<=dayIso && b.data_fim>=dayIso &&
@@ -347,15 +448,8 @@ function globalBlocksOn(dayIso){
   return (data.bloqueios||[]).filter(b=>!b.pessoa_id && b.data_inicio<=dayIso && b.data_fim>=dayIso);
 }
 function isBlocked(pessoaId, dayIso){ return blocksOn(pessoaId,dayIso).length>0; }
-function timeLabel(a){
-  if(!a.hora_inicio || !a.hora_fim) return "dia todo";
-  return a.hora_inicio.slice(0,5)+"–"+a.hora_fim.slice(0,5);
-}
-function timesOverlap(a,b){
-  // Sem horário = dia todo, sobrepõe qualquer outro horário
-  if(!a.hora_inicio || !a.hora_fim || !b.hora_inicio || !b.hora_fim) return true;
-  return a.hora_inicio < b.hora_fim && b.hora_inicio < a.hora_fim;
-}
+function timeLabel(a){ return periodoLabel(a); }
+function timesOverlap(a,b){ return periodosSobrepoem(periodoDe(a),periodoDe(b)); }
 function hasConflict(list, alloc){
   return list.some(x=>x.id!==alloc.id && timesOverlap(x,alloc));
 }
@@ -432,7 +526,7 @@ function bindEvents(){
   $("#daysMode").onchange=render;
   $("#newObraBtn").onclick=()=>openObraForm();
   $("#newPessoaBtn").onclick=()=>openPessoaForm();
-  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[],bloqueios:[],lancamentos:[],categorias_financeiras:[]}; members=[]; historico=[]; workspaceOwnerId=null; myRole="dono"; notice("Você saiu. Faça login para ver os dados."); render(); };
+  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[],bloqueios:[],lancamentos:[],categorias_financeiras:[],subcontratados:[]}; members=[]; historico=[]; workspaceOwnerId=null; myRole="dono"; notice("Você saiu. Faça login para ver os dados."); render(); };
   $("#blockDayBtn").onclick=()=>openBlockForm();
   $("#exportExcelBtn").onclick=exportWeekExcel;
   $("#inviteBtn").onclick=openInviteForm;
@@ -442,6 +536,12 @@ function bindEvents(){
   $("#refreshHistoricoBtn").onclick=async()=>{ await loadHistorico(); renderHistorico(); };
   $("#searchObras").oninput=renderObras;
   $("#searchPessoas").oninput=renderPessoas;
+  $("#searchSubs").oninput=renderSubcontratados;
+  $("#newSubBtn").onclick=()=>openSubForm();
+  $("#ordenarObras").onchange=renderObras;
+  $("#boardPessoasBtn").onclick=()=>{ boardSubject="pessoas"; renderBoard(); };
+  $("#boardSubsBtn").onclick=()=>{ boardSubject="subcontratados"; renderBoard(); };
+  $("#orderByPersonBtn").onclick=()=>{ boardSortDay=null; renderBoard(); };
   $("#newMovBtn").onclick=()=>openMovimentacaoForm();
   $("#movFiltroObra").onchange=()=>{ movLimit=100; renderMovimentacao(); };
   $("#movFiltroTipo").onchange=()=>{ movLimit=100; renderMovimentacao(); };
@@ -450,7 +550,7 @@ function bindEvents(){
 
 function render(){
   $$(".tab").forEach(t=>t.classList.toggle("active",t.dataset.view===view));
-  ["semana","obras","pessoas","movimentacao","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
+  ["semana","obras","pessoas","subcontratados","prazos","movimentacao","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
   const badge=$("#modeBadge");
   if(supabaseClient && currentUser){
     badge.innerHTML=`<span class="dot on"></span><span>Conectado · ${esc(currentUser.email||"")} · ${esc(myRole)}</span>`;
@@ -462,7 +562,7 @@ function render(){
     badge.innerHTML=`<span class="dot"></span><span>Sem conexão com o banco de dados</span>`;
     $("#logoutBtn").style.display="none";
   }
-  renderStats(); renderBoard(); renderObras(); renderPessoas(); renderMovimentacao(); renderEquipe(); renderHistorico();
+  renderStats(); renderBoard(); renderObras(); renderPessoas(); renderSubcontratados(); renderPrazos(); renderMovimentacao(); renderEquipe(); renderHistorico();
 }
 
 function renderStats(){
@@ -481,59 +581,118 @@ function renderStats(){
     <div class="stat"><b>${obrasSemana.length}</b><span>obras ativas nesta semana</span></div>
     <div class="stat"><b>${busyPeople.size}/${activePeople.length}</b><span>pessoas alocadas nesta semana</span></div>
     <div class="stat"><b>${free}</b><span>dias livres para encaixar projetos</span></div>
-    <div class="stat"><b style="color:${conflicts?"var(--danger)":"inherit"}">${conflicts}</b><span>conflitos de horário no mesmo dia</span></div>`;
+    <div class="stat"><b style="color:${conflicts?"var(--danger)":"inherit"}">${conflicts}</b><span>conflitos de período no mesmo dia</span></div>`;
 }
 
+function moverOrdem(tabela,id,dir){
+  if(supabaseClient && currentUser && migrationPendingPacote){
+    alert("Para salvar a ordem, rode primeiro supabase/atualizacao-periodos-e-subcontratados.sql no SQL Editor do Supabase.");
+    return;
+  }
+  const lista=(tabela==="pessoas"
+    ? data.pessoas.filter(x=>x.ativo!==false)
+    : [...(data.subcontratados||[])]).sort(ordemManual);
+  const i=lista.findIndex(x=>x.id===id), j=i+dir;
+  if(i<0 || j<0 || j>=lista.length) return;
+  [lista[i],lista[j]]=[lista[j],lista[i]];
+  (async()=>{
+    try{
+      for(let k=0;k<lista.length;k++){
+        if(Number(lista[k].ordem??-1)!==k) await persist(tabela,{...lista[k],ordem:k});
+      }
+      render();
+    }catch(e){ alert("Erro ao salvar a ordem: "+(e.message||e)); render(); }
+  })();
+}
+function ordenarDiaPorObra(dayIso){
+  boardSortDay = boardSortDay===dayIso ? null : dayIso;
+  renderBoard();
+}
 function renderBoard(){
   const days=visibleDays();
   $("#weekLabel").textContent=`${fmtShort(days[0])} — ${fmtShort(days[days.length-1])} de ${days[days.length-1].getFullYear()}`;
-  const people=data.pessoas.filter(p=>p.ativo!==false).sort((a,b)=>a.nome.localeCompare(b.nome));
-  if(!people.length || !data.obras.some(o=>!isOverhead(o))){
+  const isSub=boardSubject==="subcontratados";
+  $("#boardPessoasBtn").className="btn"+(isSub?"":" primary");
+  $("#boardSubsBtn").className="btn"+(isSub?" primary":"");
+  $("#orderByPersonBtn").style.display=boardSortDay?"":"none";
+  $("#blockDayBtn").style.display=isSub?"none":"";
+  let subjects=(isSub ? [...(data.subcontratados||[])]
+                      : data.pessoas.filter(p=>p.ativo!==false)).sort(ordemManual);
+  const allocsOf=(id,dayIso)=>isSub?allocsSubOn(id,dayIso):allocsOn(id,dayIso);
+  if(boardSortDay && days.some(d=>iso(d)===boardSortDay)){
+    const chave=subj=>{
+      const list=allocsOf(subj.id,boardSortDay);
+      return list.length ? (obra(list[0].obra_id)?.nome||"") : null;
+    };
+    subjects=subjects.slice().sort((a,b)=>{
+      const ka=chave(a), kb=chave(b);
+      if(ka===null && kb===null) return ordemManual(a,b);
+      if(ka===null) return 1;
+      if(kb===null) return -1;
+      return ka.localeCompare(kb) || ordemManual(a,b);
+    });
+  }
+  if(!subjects.length || !data.obras.some(o=>!isOverhead(o))){
     $("#boardWrap").innerHTML=`<div class="empty">
-      <h3>Comece cadastrando ${!people.length?"as pessoas":"uma obra"}</h3>
-      <p>Depois clique nos dias livres da semana para montar a agenda da equipe.</p>
+      <h3>${isSub?"Nenhum subcontratado cadastrado ainda":(!subjects.length?"Comece cadastrando as pessoas":"Comece cadastrando uma obra")}</h3>
+      <p>Depois clique nos dias livres da semana para montar a agenda.</p>
       <p>
-        <button class="btn primary" onclick="openPessoaForm()">+ Cadastrar pessoa</button>
+        ${isSub?'<button class="btn primary" onclick="openSubForm()">+ Cadastrar subcontratado</button>'
+               :'<button class="btn primary" onclick="openPessoaForm()">+ Cadastrar pessoa</button>'}
         <button class="btn" onclick="openObraForm()">+ Cadastrar obra</button>
-        <button class="btn ghost" onclick="loadExample()">Ver um exemplo</button>
+        ${isSub?"":'<button class="btn ghost" onclick="loadExample()">Ver um exemplo</button>'}
       </p></div>`;
     return;
   }
   const todayIso=iso(new Date());
   const head=days.map(d=>{
+    const dayIso=iso(d);
     const name=d.toLocaleDateString("pt-BR",{weekday:"short"}).replace(".","");
-    const gb=globalBlocksOn(iso(d));
-    return `<th class="${iso(d)===todayIso?"today":""}">${esc(name)}<br><span style="font-size:16px;color:var(--text)">${fmtShort(d)}</span>${iso(d)===todayIso?" · hoje":""}
+    const gb=isSub?[]:globalBlocksOn(dayIso);
+    return `<th class="${dayIso===todayIso?"today":""}">${esc(name)}<br><span style="font-size:16px;color:var(--text)">${fmtShort(d)}</span>${dayIso===todayIso?" · hoje":""}
+      <button class="day-sort ${boardSortDay===dayIso?"active":""}" type="button" onclick="ordenarDiaPorObra('${dayIso}')" title="Ordenar as linhas pela obra deste dia">${boardSortDay===dayIso?"✓ Ordenado por obra":"Ordenar por obra"}</button>
       ${gb.map(b=>`<span class="day-block">🚫 ${esc(b.motivo||"Bloqueado")}<br><small>por ${esc(b.criado_por_email||"equipe")}</small></span>`).join("")}</th>`;
   }).join("");
-  const rows=people.map(p=>{
-    const freeCount=days.filter(d=>allocsOn(p.id,iso(d)).length===0 && !isBlocked(p.id,iso(d))).length;
+  const rows=subjects.map(subj=>{
+    const freeCount=days.filter(d=>allocsOf(subj.id,iso(d)).length===0 &&
+      (isSub || !isBlocked(subj.id,iso(d)))).length;
     const cells=days.map(d=>{
-      const dayIso=iso(d), list=allocsOn(p.id,dayIso), blocks=blocksOn(p.id,dayIso);
+      const dayIso=iso(d), list=allocsOf(subj.id,dayIso);
+      const blocks=isSub?[]:blocksOn(subj.id,dayIso);
       const blockHtml=blocks.map(b=>`<div class="blocked" title="Clique para editar o bloqueio" onclick="openBlockForm('${b.id}')">
           <b>🚫 ${esc(b.motivo||"Dia bloqueado")}</b>
-          <span>${b.pessoa_id?"Bloqueio de "+esc(p.nome):"Bloqueio para todos"}</span>
+          <span>${b.pessoa_id?"Bloqueio de "+esc(subj.nome):"Bloqueio para todos"}</span>
           <span>por ${esc(b.criado_por_email||"equipe")}</span></div>`).join("");
+      const presetBase=isSub?`{subcontratado_id:'${subj.id}'}`:"null";
       if(!list.length && !blocks.length){
         return `<td class="cell ${dayIso===todayIso?"today":""}">
-          <button class="empty-cell" onclick="openAllocForm(null,'${p.id}','${dayIso}')">Livre<small>clique para encaixar</small></button></td>`;
+          <button class="empty-cell" onclick="openAllocForm(null,${isSub?"null":"'"+subj.id+"'"},'${dayIso}',null,${presetBase})">Livre<small>clique para encaixar</small></button></td>`;
       }
+      const periodos=list.map(periodoDe);
+      const falta=periodos.includes("dia_todo") ? null
+        : periodos.includes("manha") && !periodos.includes("tarde") ? "tarde"
+        : periodos.includes("tarde") && !periodos.includes("manha") ? "manha" : null;
+      const addBtn=falta && !blocks.length
+        ? `<button class="add-part" type="button" onclick="openAllocForm(null,${isSub?"null":"'"+subj.id+"'"},'${dayIso}',null,{${isSub?`subcontratado_id:'${subj.id}',`:""}periodo:'${falta}'})">+ ${falta==="tarde"?"Tarde":"Manhã"}</button>` : "";
       return `<td class="cell ${dayIso===todayIso?"today":""}">${blockHtml}${list.map(a=>{
         const o=obra(a.obra_id); if(!o) return "";
         return `<div class="alloc ${hasConflict(list,a)?"conflict":""}" style="background:${esc(o.cor||COLORS[0])}"
           title="${esc(o.nome)} — ${esc(o.endereco||"")}" onclick="openAllocForm('${a.id}',null,'${dayIso}')">
-          <b>${esc(o.nome)}</b><span>🕐 ${esc(timeLabel(a))}${Number(a.hora_extra||0)?" · ⏱️ "+esc(horaExtraLabel(a.hora_extra)):""}</span>
+          <b>${esc(o.nome)}</b><span>${esc(periodoLabel(a))}${Number(a.hora_extra||0)?" · ⏱️ "+esc(horaExtraLabel(a.hora_extra)):""}</span>
           <span>📍 ${esc(o.endereco||o.cidade||"sem endereço")}</span>
           <span>${fmt(a.data_inicio)} → ${fmt(a.data_fim)}</span></div>`;
-      }).join("")}</td>`;
+      }).join("")}${addBtn}</td>`;
     }).join("");
+    const tabela=isSub?"subcontratados":"pessoas";
     return `<tr>
-      <td class="person"><div class="person-name">${esc(p.nome)}</div>
-        <div class="person-meta">${esc(p.funcao||"Equipe")}${p.telefone?" · "+esc(p.telefone):""}</div>
+      <td class="person"><div class="person-name">${esc(subj.nome)}<span class="order-btns">
+        <button type="button" title="Subir na ordem" onclick="moverOrdem('${tabela}','${subj.id}',-1)">↑</button>
+        <button type="button" title="Descer na ordem" onclick="moverOrdem('${tabela}','${subj.id}',1)">↓</button></span></div>
+        <div class="person-meta">${esc(isSub?(subj.telefone||"Subcontratado"):(subj.funcao||"Equipe"))}${!isSub&&subj.telefone?" · "+esc(subj.telefone):""}</div>
         <span class="free-days ${freeCount?"":"none"}">${freeCount?freeCount+" dia(s) livre(s)":"semana cheia"}</span></td>
       ${cells}</tr>`;
   }).join("");
-  $("#boardWrap").innerHTML=`<table class="board"><thead><tr><th style="position:sticky;left:0;background:#f8fafc;z-index:3">Pessoa</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+  $("#boardWrap").innerHTML=`<table class="board"><thead><tr><th style="position:sticky;left:0;background:#f8fafc;z-index:3">${isSub?"Subcontratado":"Pessoa"}</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function obraProgress(o){
@@ -561,14 +720,35 @@ function renderObras(){
     };
     [...filtro.options].forEach(op=>{ op.textContent=rotulos[op.value]||op.textContent; });
   }
+  const ordenar=$("#ordenarObras")?.value||"padrao";
+  const secundaria={
+    padrao:(a,b)=>a.data_inicio.localeCompare(b.data_inicio),
+    cadastro_antiga:(a,b)=>String(a.created_at||a.data_inicio).localeCompare(String(b.created_at||b.data_inicio)),
+    cadastro_recente:(a,b)=>String(b.created_at||b.data_inicio).localeCompare(String(a.created_at||a.data_inicio)),
+    nome:(a,b)=>a.nome.localeCompare(b.nome),
+    valor_maior:(a,b)=>Number(b.valor||0)-Number(a.valor||0),
+    valor_menor:(a,b)=>Number(a.valor||0)-Number(b.valor||0)
+  }[ordenar]||((a,b)=>a.data_inicio.localeCompare(b.data_inicio));
   const list=todas
     .filter(o=>!statusSel || (statusSel==="abertas" ? obraEmAberto(o) : o.status===statusSel))
     .filter(o=>!q || [o.nome,o.cliente,o.endereco,o.cidade].join(" ").toLowerCase().includes(q))
-    // Projetos em aberto sempre no topo; concluídos por último.
-    .sort((a,b)=>((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9))
-      || a.data_inicio.localeCompare(b.data_inicio));
+    // Em andamento sempre primeiro; concluídas por último. Dentro de cada
+    // situação vale a ordenação escolhida (cadastro, nome ou valor).
+    .sort((a,b)=>((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9)) || secundaria(a,b));
   $("#obrasList").innerHTML = list.length ? `<div class="grid">${list.map(o=>{
-    const team=[...new Set(data.alocacoes.filter(a=>a.obra_id===o.id).map(a=>pessoa(a.pessoa_id)?.nome).filter(Boolean))];
+    const team=[...new Set(data.alocacoes.filter(a=>a.obra_id===o.id)
+      .map(a=>pessoa(a.pessoa_id)?.nome||subcontratado(a.subcontratado_id)?.nome).filter(Boolean))];
+    const fin=obraFinanceiro(o);
+    const sub=o.subcontratado_id?subcontratado(o.subcontratado_id):null;
+    const temFinanceiro=fin.valorObra>0||fin.entradas>0||fin.saidas>0||sub;
+    const relatorio=temFinanceiro?`<div class="relatorio">
+      <p>💵 Valor da obra: <strong>${fin.valorObra>0?money(fin.valorObra):"não informado"}</strong>${fin.extra>0?" + extra "+money(fin.extra):""} · Total a receber: <strong>${money(fin.totalReceber)}</strong></p>
+      <p>⬆️ Entradas recebidas: ${money(fin.entradas)} · Falta receber: <strong>${money(fin.faltaReceber)}</strong></p>
+      <p>⬇️ Saídas da obra: ${money(fin.saidas)}</p>
+      ${sub?`<p>🤝 Subcontratado: <strong>${esc(sub.nome)}</strong> · repasse <strong>${money(fin.valorSub)}</strong> · pago ${money(fin.pagoSub)} · falta pagar <strong>${money(fin.restanteSub)}</strong></p>
+      <p>📅 Fim do serviço do subcontratado: ${fmt(o.data_fim)} (fim da obra)</p>`:""}
+      <p>🏢 Fica para a empresa: <strong>${money(fin.ficaEmpresa)}</strong></p>
+    </div>`:"";
     return `<article class="card">
       <div style="display:flex;gap:10px;align-items:start;justify-content:space-between">
         <h3>${esc(o.nome)}</h3><span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>
@@ -580,6 +760,7 @@ function renderObras(){
       <div class="progress"><i style="width:${obraProgress(o)}%;background:${esc(o.cor||COLORS[0])}"></i></div>
       <p style="font-size:12.5px">${obraProgress(o)}% do prazo decorrido</p>
       <div class="chips">${team.length?team.map(n=>`<span class="chip">👷 ${esc(n)}</span>`).join(""):'<span class="chip">Ninguém alocado ainda</span>'}</div>
+      ${relatorio}
       <div class="card-actions">
         <button class="btn small" onclick="openObraForm('${o.id}')">Editar</button>
         <button class="btn small" onclick="openAllocForm(null,null,null,'${o.id}')">Alocar pessoa</button>
@@ -611,7 +792,7 @@ function renderPessoas(){
   const days=visibleDays();
   const list=data.pessoas
     .filter(p=>!q || [p.nome,p.funcao,p.telefone].join(" ").toLowerCase().includes(q))
-    .sort((a,b)=>a.nome.localeCompare(b.nome));
+    .sort(ordemManual);
   $("#pessoasList").innerHTML = list.length ? `<div class="grid">${list.map(p=>{
     const free=days.filter(d=>allocsOn(p.id,iso(d)).length===0 && !isBlocked(p.id,iso(d))).length;
     const obrasSemana=[...new Set(days.flatMap(d=>allocsOn(p.id,iso(d)).map(a=>obra(a.obra_id)?.nome)).filter(Boolean))];
@@ -633,6 +814,78 @@ function renderPessoas(){
   : `<div class="empty"><h3>Nenhuma pessoa cadastrada</h3><p>Cadastre quem trabalha nas obras.</p><button class="btn primary" onclick="openPessoaForm()">+ Nova pessoa</button></div>`;
 }
 
+/* ---------- Subcontratados e prazos ---------- */
+function renderSubcontratados(){
+  const el=$("#subsList"); if(!el) return;
+  if(supabaseClient && currentUser && migrationPendingPacote){
+    el.innerHTML=`<div class="empty"><h3>Falta ativar no banco</h3>
+      <p>Rode o arquivo <code>supabase/atualizacao-periodos-e-subcontratados.sql</code>
+      no SQL Editor do Supabase e recarregue a página.</p></div>`;
+    return;
+  }
+  const q=($("#searchSubs").value||"").toLowerCase();
+  const list=[...(data.subcontratados||[])]
+    .filter(x=>!q || [x.nome,x.telefone,x.documento,x.descricao].join(" ").toLowerCase().includes(q))
+    .sort(ordemManual);
+  el.innerHTML=list.length?`<div class="grid">${list.map(x=>{
+    const t=subTotais(x.id);
+    const obrasDele=data.obras.filter(o=>o.subcontratado_id===x.id && !isOverhead(o));
+    return `<article class="card">
+      <h3>🤝 ${esc(x.nome)}</h3>
+      <p>📱 ${esc(x.telefone||"Telefone não informado")}</p>
+      ${x.documento?`<p>🪪 ${esc(x.documento)}</p>`:""}
+      ${x.descricao?`<p>${esc(x.descricao)}</p>`:""}
+      <div class="fin-summary">
+        <div><b>${money(t.total)}</b><span>Valor total</span></div>
+        <div><b class="money-out">${money(t.pago)}</b><span>Valor pago</span></div>
+        <div><b>${money(t.restante)}</b><span>Valor restante</span></div>
+      </div>
+      <div class="chips">${obrasDele.length?obrasDele.map(o=>`<span class="chip">🏠 ${esc(o.nome)} · ${money(o.valor_subcontratado)}</span>`).join(""):'<span class="chip">Nenhuma obra ainda</span>'}</div>
+      <div class="card-actions">
+        <button class="btn small" onclick="openSubForm('${x.id}')">Editar</button>
+        <button class="btn small danger" onclick="deleteRecord('subcontratados','${x.id}','este subcontratado e suas alocações')">Excluir</button>
+      </div></article>`;
+  }).join("")}</div>`
+  :`<div class="empty"><h3>Nenhum subcontratado cadastrado</h3>
+    <p>Cadastre empresas ou pessoas contratadas para fazer o trabalho.</p>
+    <button class="btn primary" onclick="openSubForm()">+ Novo subcontratado</button></div>`;
+}
+async function concluirObra(id){
+  const o=obra(id); if(!o) return;
+  if(!confirm(`Confirmar que a obra "${o.nome}" foi concluída?`)) return;
+  try{
+    await persist("obras",{...o,status:"concluida"});
+    notice(`Obra <strong>${esc(o.nome)}</strong> marcada como concluída.`,"ok"); render();
+  }catch(e){ alert("Erro ao concluir: "+(e.message||e)); }
+}
+function renderPrazos(){
+  const el=$("#prazosList"); if(!el) return;
+  const hoje=iso(new Date());
+  const diasEntre=(a,b)=>Math.round((parseDate(b)-parseDate(a))/86400000);
+  const list=data.obras.filter(o=>!isOverhead(o))
+    .sort((a,b)=>((a.status==="concluida")-(b.status==="concluida"))
+      || a.data_fim.localeCompare(b.data_fim));
+  el.innerHTML=list.length?list.map(o=>{
+    const faltam=diasEntre(hoje,o.data_fim);
+    const sub=o.subcontratado_id?subcontratado(o.subcontratado_id):null;
+    const rotulo=o.status==="concluida"?"✅ Concluída"
+      : faltam<0?`🔴 ${Math.abs(faltam)} dia(s) atrasada`
+      : faltam===0?"🟠 Termina hoje"
+      : faltam===1?"🟡 Falta 1 dia"
+      : `Faltam ${faltam} dias`;
+    return `<div class="prazo-row">
+      <div class="grow">
+        <strong>${esc(o.nome)}</strong> <span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>
+        <div class="person-meta">📍 ${esc(o.endereco||"sem endereço")}${o.cidade?" · "+esc(o.cidade):""} · 📅 ${fmt(o.data_inicio)} → <strong>${fmt(o.data_fim)}</strong></div>
+        ${sub?`<div class="subcat">🤝 Subcontratado: <strong>${esc(sub.nome)}</strong>${sub.telefone?" · 📱 "+esc(sub.telefone):""} · fim do serviço: ${fmt(o.data_fim)}</div>`:""}
+      </div>
+      <span class="dias-faltam">${rotulo}</span>
+      ${o.status!=="concluida"?`<button class="btn primary" type="button" onclick="concluirObra('${o.id}')">✔ Confirmar concluída</button>`:""}
+    </div>`;
+  }).join("")
+  :`<div class="empty"><h3>Nenhuma obra cadastrada</h3><p>Cadastre uma obra para acompanhar o prazo dela aqui.</p></div>`;
+}
+
 /* ---------- Persistência: Supabase ou local ---------- */
 async function loadFromSupabase(){
   // Aceita convite pendente para o meu e-mail (liga o acesso à minha conta)
@@ -650,28 +903,32 @@ async function loadFromSupabase(){
   const mine=members.find(x=>x.member_user_id===currentUser.id && x.owner_id!==currentUser.id);
   workspaceOwnerId=mine ? mine.owner_id : currentUser.id;
   myRole=mine ? mine.papel : "dono";
-  const [p,o,a,b,l,c,u]=await Promise.all([
+  const [p,o,a,b,l,c,u,sub]=await Promise.all([
     supabaseClient.from("pessoas").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
     supabaseClient.from("obras").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
     supabaseClient.from("alocacoes").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
     supabaseClient.from("bloqueios").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
     supabaseClient.from("lancamentos").select("*").eq("owner_id",workspaceOwnerId).order("data",{ascending:false}),
     supabaseClient.from("categorias_financeiras").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
-    supabaseClient.from("lancamentos").select("arquivo_path").limit(1)
+    supabaseClient.from("lancamentos").select("arquivo_path").limit(1),
+    supabaseClient.from("subcontratados").select("*").eq("owner_id",workspaceOwnerId).order("nome")
   ]);
   const err=p.error||o.error||a.error;
   if(err) throw err;
   migrationPendingBloqueios=!!b.error;
   migrationPendingFinanceiro=!!(l.error||c.error);
   migrationPendingUpload=!!u.error;
+  migrationPendingPacote=!!sub.error;
   data={pessoas:p.data||[],obras:o.data||[],alocacoes:a.data||[],
     bloqueios:b.error?[]:(b.data||[]),
     lancamentos:l.error?[]:(l.data||[]),
-    categorias_financeiras:c.error?[]:(c.data||[])};
+    categorias_financeiras:c.error?[]:(c.data||[]),
+    subcontratados:sub.error?[]:(sub.data||[])};
   const warnings=[];
-  if(b.error) warnings.push("para usar <strong>bloqueio de dia</strong> e <strong>horários na alocação</strong>, rode <code>supabase/atualizacao-bloqueios-e-horarios.sql</code>");
+  if(b.error) warnings.push("para usar <strong>bloqueio de dia</strong> e <strong>períodos na alocação</strong>, rode <code>supabase/atualizacao-bloqueios-e-horarios.sql</code>");
   if(l.error||c.error) warnings.push("para usar a <strong>Movimentação</strong> e a <strong>hora extra</strong>, rode <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code>");
   else if(migrationPendingUpload) warnings.push("para anexar <strong>foto/PDF</strong> nos lançamentos, rode <code>supabase/atualizacao-upload-lancamentos.sql</code>");
+  if(sub.error) warnings.push("para usar <strong>períodos, subcontratados e valores</strong>, rode <code>supabase/atualizacao-periodos-e-subcontratados.sql</code>");
   if(warnings.length){
     notice("⚠️ Falta ativar no banco: "+warnings.join("; ")+" no SQL Editor do Supabase e recarregue a página.","err");
   }
@@ -721,9 +978,13 @@ async function removeRecord(table,id){
     }
   }
   data[table]=data[table].filter(r=>r.id!==id);
-  if(table==="pessoas" || table==="obras"){
-    const key=table==="pessoas"?"pessoa_id":"obra_id";
+  if(table==="pessoas" || table==="obras" || table==="subcontratados"){
+    const key=table==="pessoas"?"pessoa_id":table==="obras"?"obra_id":"subcontratado_id";
     data.alocacoes=data.alocacoes.filter(a=>a[key]!==id);
+  }
+  if(table==="subcontratados"){
+    data.obras.forEach(o=>{ if(o.subcontratado_id===id) o.subcontratado_id=null; });
+    (data.lancamentos||[]).forEach(l=>{ if(l.subcontratado_id===id) l.subcontratado_id=null; });
   }
   if(table==="obras") data.lancamentos=(data.lancamentos||[]).filter(l=>l.obra_id!==id);
   if(!supabaseClient || !currentUser) saveLocal();
@@ -924,7 +1185,7 @@ function renderHistorico(){
       <p>Assim que alguém criar, editar ou excluir algo, aparece aqui com nome e horário.</p></div>`; return;
   }
   const ACAO={insert:"➕ criou",update:"✏️ editou",delete:"🗑️ excluiu"};
-  const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"alocação",equipe_membros:"acesso da equipe",bloqueios:"bloqueio de dia",lancamentos:"lançamento",categorias_financeiras:"categoria"};
+  const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"alocação",equipe_membros:"acesso da equipe",bloqueios:"bloqueio de dia",lancamentos:"lançamento",categorias_financeiras:"categoria",subcontratados:"subcontratado"};
   el.innerHTML=`<div style="padding:8px 16px 16px">${historico.map(h=>{
     const dados=h.dados_novos||h.dados_anteriores||{};
     const nome=h.tabela==="lancamentos"
@@ -1050,17 +1311,19 @@ function renderMovimentacao(){
     .sort((x,y)=>y.data.localeCompare(x.data) || String(y.created_at||"").localeCompare(String(x.created_at||"")));
   const entradas=todos.filter(l=>l.tipo==="entrada").length;
   const saidas=todos.filter(l=>l.tipo==="saida").length;
+  const somaEntradas=todos.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
+  const somaSaidas=todos.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
   const visiveis=todos.slice(0,movLimit);
   el.innerHTML=`
   <div class="fin-summary" style="margin:14px 16px 0">
-    <div><b class="money-in">${entradas}</b><span>Entradas</span></div>
-    <div><b class="money-out">${saidas}</b><span>Saídas</span></div>
+    <div><b class="money-in">${money(somaEntradas)}</b><span>Entradas (${entradas})</span></div>
+    <div><b class="money-out">${money(somaSaidas)}</b><span>Saídas (${saidas})</span></div>
     <div><b>${todos.length}</b><span>Registros</span></div>
   </div>
   <div class="fin-list" style="margin:8px 16px 16px;max-height:none;border-top:none">
     ${visiveis.length?visiveis.map(l=>`<div class="fin-row">
       <div class="grow"><strong>${l.tipo==="entrada"?"⬆️ Entrada":"⬇️ Saída"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-        <small>${fmt(l.data)} · ${esc(obra(l.obra_id)?.nome||"obra removida")}${Number(l.valor)>0?" · "+money(l.valor):""}${l.criado_por_email?" · lançado por "+esc(l.criado_por_email):""}${l.arquivo_path?` · 📎 ${esc(l.arquivo_nome||"comprovante")} (${formatBytes(l.arquivo_tamanho)})`:""}</small></div>
+        <small>${fmt(l.data)} · ${esc(obra(l.obra_id)?.nome||"obra removida")}${Number(l.valor)>0?" · "+money(l.valor):""}${l.valor_extra?" · valor extra da obra":""}${l.subcontratado_id&&subcontratado(l.subcontratado_id)?" · 🤝 "+esc(subcontratado(l.subcontratado_id).nome):""}${l.criado_por_email?" · lançado por "+esc(l.criado_por_email):""}${l.arquivo_path?` · 📎 ${esc(l.arquivo_nome||"comprovante")} (${formatBytes(l.arquivo_tamanho)})`:""}</small></div>
       ${l.arquivo_path?`<button class="btn small" type="button" onclick="verArquivoLancamento('${l.id}')">📎 Ver</button>
       <button class="btn small" type="button" onclick="baixarArquivoLancamento('${l.id}')">⬇️ Baixar</button>`:""}
       <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
@@ -1073,8 +1336,10 @@ function renderMovimentacao(){
 }
 
 /* Janela de lançamento: Entrada/Saída, Overhead ou obra, categoria,
-   upload de foto/PDF, descrição e Salvar. Sem campo de valor; a data
-   é a do dia do lançamento. */
+   valor, subcontratado (opcional), upload de foto/PDF, descrição e
+   Salvar. A data é a do dia do lançamento. Entrada numa obra que já
+   tem valor pergunta se é valor extra; confirmando, o total a receber
+   da obra aumenta. */
 async function openMovimentacaoForm(id=null){
   if(supabaseClient && currentUser && migrationPendingFinanceiro){
     openModal(`<h2>💰 Movimentação</h2>
@@ -1099,7 +1364,7 @@ async function openMovimentacaoForm(id=null){
   }
   const obraSel=atual?.obra_id||overhead?.id||obrasOrdenadas[0].id;
   openModal(`<h2>${atual?"Editar lançamento":"Novo lançamento"}</h2>
-  <p class="sub">A data é a de hoje, dia do lançamento. Excluir um registro apaga
+  <p class="sub">A data é a de hoje, dia do lançamento. Saída ligada a um subcontratado baixa do que falta pagar a ele. Excluir um registro apaga
   <strong>o arquivo junto</strong>, mas <strong>quem salvou, modificou e apagou fica no Histórico</strong>.</p>
   <form id="movForm"><div class="form">
     <div class="field full"><label>Tipo do lançamento</label>
@@ -1120,6 +1385,15 @@ async function openMovimentacaoForm(id=null){
         <input id="movNovaCategoriaNome" placeholder="Nome da nova categoria" style="flex:1;min-width:200px">
         <button class="btn primary" id="movSalvarCategoriaBtn" type="button">Cadastrar categoria</button>
       </div></div>
+    <div class="field"><label for="f_mov_valor">Valor (US$)</label>
+      <input id="f_mov_valor" name="valor" type="number" min="0" step="0.01" inputmode="decimal"
+        value="${atual&&Number(atual.valor)>0?Number(atual.valor):""}" placeholder="0.00"></div>
+    <div class="field"><label for="f_mov_sub">Subcontratado (opcional)</label>
+      <select id="f_mov_sub" name="subcontratado_id">
+        <option value="">Nenhum</option>
+        ${(data.subcontratados||[]).slice().sort(ordemManual).map(x=>`<option value="${x.id}" ${atual?.subcontratado_id===x.id?"selected":""}>${esc(x.nome)}</option>`).join("")}
+      </select>
+      <span class="hint">Numa saída, baixa do que falta pagar a ele nesta obra.</span></div>
     <div class="field full"><label>Comprovante — foto ou PDF (opcional)</label>
       <input type="file" id="movArquivo" accept="image/*,application/pdf" hidden>
       <div class="file-row">
@@ -1216,9 +1490,22 @@ async function openMovimentacaoForm(id=null){
     let novoArquivoPath=null, arquivoMsg="";
     try{
       const lancamentoId=atual?.id||uid();
+      const valorLanc=Number(String(v.valor||"0").replace(",","."))||0;
+      const obraAlvo=obra(v.obra_id);
+      // Entrada em obra que já tem valor: pergunta se é valor extra.
+      let ehExtra=!!atual?.valor_extra && atual?.obra_id===v.obra_id && tipo==="entrada";
+      if(tipo==="entrada" && valorLanc>0 && obraAlvo && !isOverhead(obraAlvo)
+         && Number(obraAlvo.valor||0)>0 && !ehExtra){
+        ehExtra=confirm(`Esta entrada de ${money(valorLanc)} é um VALOR EXTRA da obra "${obraAlvo.nome}"?\n\nOK = sim, aumenta o total a receber pela obra.\nCancelar = não, é recebimento do valor já combinado (baixa do que falta receber).`);
+      }
+      if(tipo!=="entrada") ehExtra=false;
       const rec={id:lancamentoId,obra_id:v.obra_id,tipo,categoria,
-        data:atual?.data||iso(new Date()),valor:Number(atual?.valor||0),
+        data:atual?.data||iso(new Date()),valor:valorLanc,
         descricao:(v.descricao||"").trim()};
+      if(!migrationPendingPacote){
+        rec.subcontratado_id=v.subcontratado_id||null;
+        rec.valor_extra=ehExtra;
+      }
       if(!migrationPendingUpload){
         rec.arquivo_path=removerArquivoAtual?null:(atual?.arquivo_path||null);
         rec.arquivo_nome=removerArquivoAtual?"":(atual?.arquivo_nome||"");
@@ -1244,10 +1531,18 @@ async function openMovimentacaoForm(id=null){
       }catch(err){
         // Não deixa arquivo órfão ocupando espaço se o lançamento falhar.
         if(novoArquivoPath) await supabaseClient.storage.from("lancamentos").remove([novoArquivoPath]).catch(()=>{});
-        if(/valor/i.test(err.message||"")){
-          throw new Error("Falta ativar a Movimentação sem valor no banco: rode supabase/atualizacao-movimentacao-sem-valor.sql no SQL Editor do Supabase e tente de novo.");
-        }
         throw err;
+      }
+      // Ajusta o valor extra acumulado da(s) obra(s) afetada(s).
+      if(!migrationPendingPacote){
+        const ajustes=new Map();
+        if(atual?.valor_extra) ajustes.set(atual.obra_id,(ajustes.get(atual.obra_id)||0)-Number(atual.valor||0));
+        if(ehExtra) ajustes.set(v.obra_id,(ajustes.get(v.obra_id)||0)+valorLanc);
+        for(const [obraId,delta] of ajustes){
+          if(!delta) continue;
+          const alvo=obra(obraId); if(!alvo) continue;
+          await persist("obras",{...alvo,valor_extra:Math.max(0,Number(alvo.valor_extra||0)+delta)});
+        }
       }
       // Arquivo antigo sai do banco quando é trocado ou removido.
       if(atual?.arquivo_path && atual.arquivo_path!==rec.arquivo_path && supabaseClient && currentUser){
@@ -1272,6 +1567,11 @@ async function deleteLancamento(id){
     "\n\nSobra só o texto no Histórico, com quem salvou e quem excluiu.")) return;
   try{
     await removeRecord("lancamentos",id);
+    if(l.valor_extra && !migrationPendingPacote){
+      const alvo=obra(l.obra_id);
+      if(alvo) await persist("obras",{...alvo,
+        valor_extra:Math.max(0,Number(alvo.valor_extra||0)-Number(l.valor||0))});
+    }
     let arquivoMsg="";
     if(l.arquivo_path && supabaseClient && currentUser){
       const {error}=await supabaseClient.storage.from("lancamentos").remove([l.arquivo_path]);
@@ -1310,9 +1610,43 @@ function openPessoaForm(id=null){
   $("#pessoaForm").onsubmit=async e=>{
     e.preventDefault(); const v=formData(e.target);
     try{
-      await persist("pessoas",{id:id||uid(),nome:v.nome.trim(),funcao:v.funcao.trim(),telefone:v.telefone.trim(),
-        observacoes:v.observacoes.trim(),ativo:!!v.ativo});
+      const recPessoa={id:id||uid(),nome:v.nome.trim(),funcao:v.funcao.trim(),telefone:v.telefone.trim(),
+        observacoes:v.observacoes.trim(),ativo:!!v.ativo};
+      if(!migrationPendingPacote && p.ordem!=null) recPessoa.ordem=p.ordem;
+      await persist("pessoas",recPessoa);
       closeModal(); notice("Pessoa salva.","ok"); render();
+    }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
+  };
+}
+
+function openSubForm(id=null){
+  if(supabaseClient && currentUser && migrationPendingPacote){
+    alert("Para cadastrar subcontratados, rode primeiro supabase/atualizacao-periodos-e-subcontratados.sql no SQL Editor do Supabase.");
+    return;
+  }
+  const x=id?subcontratado(id):{nome:"",telefone:"",documento:"",descricao:""};
+  if(id && !x){ alert("Subcontratado não encontrado. Recarregue a página."); return; }
+  const t=id?subTotais(id):null;
+  openModal(`<h2>${id?"Editar subcontratado":"Novo subcontratado"}</h2>
+  <p class="sub">Empresa ou pessoa contratada para fazer o trabalho. O valor a pagar você informa ao adicioná-lo a uma obra; total, pago e restante somam sozinhos.</p>
+  <form id="subForm"><div class="form">
+    ${field("Nome *","nome",x.nome,"text","required")}
+    ${field("Telefone / WhatsApp","telefone",x.telefone,"tel")}
+    ${field("Documento","documento",x.documento,"text",'placeholder="EIN, SSN, licença…"')}
+    <div class="field full"><label for="f_descricao">Descrição</label>
+      <textarea id="f_descricao" name="descricao" placeholder="O que ele faz, especialidade, observações…">${esc(x.descricao||"")}</textarea></div>
+    ${t?`<div class="field full"><span class="hint">Valor total <strong>${money(t.total)}</strong> · pago <strong>${money(t.pago)}</strong> · restante <strong>${money(t.restante)}</strong> (soma das obras e das saídas na Movimentação).</span></div>`:""}
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">Salvar subcontratado</button></div></form>`);
+  $("#subForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    try{
+      const rec={id:id||uid(),nome:v.nome.trim(),telefone:v.telefone.trim(),
+        documento:v.documento.trim(),descricao:v.descricao.trim()};
+      if(x.ordem!=null) rec.ordem=x.ordem;
+      await persist("subcontratados",rec);
+      closeModal(); notice("Subcontratado salvo.","ok"); render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
   };
 }
@@ -1335,19 +1669,71 @@ function openObraForm(id=null,hooks=null){
     ${field("Data de término *","data_fim",o.data_fim,"date","required")}
     <div class="field"><label for="f_cor">Cor na agenda</label>
       <input id="f_cor" name="cor" type="color" value="${esc(o.cor||COLORS[0])}" style="height:44px;padding:4px"></div>
+    <div class="field"><label for="f_valor">Valor da obra (US$)</label>
+      <input id="f_valor" name="valor" type="number" min="0" step="0.01" inputmode="decimal"
+        value="${Number(o.valor)>0?Number(o.valor):""}" placeholder="0.00"></div>
+    <div class="field"><label for="f_tem_sub">Tem subcontratado?</label>
+      <select id="f_tem_sub" name="tem_sub">
+        <option value="nao" ${o.subcontratado_id?"":"selected"}>Não</option>
+        <option value="sim" ${o.subcontratado_id?"selected":""}>Sim</option>
+      </select></div>
+    <div class="field" id="obraSubRow"><label for="f_subcontratado_id">Subcontratado</label>
+      <select id="f_subcontratado_id" name="subcontratado_id">
+        <option value="">Selecione…</option>
+        ${(data.subcontratados||[]).slice().sort(ordemManual).map(x=>`<option value="${x.id}" ${o.subcontratado_id===x.id?"selected":""}>${esc(x.nome)}</option>`).join("")}
+      </select>
+      <button class="btn small" type="button" id="obraNovoSubBtn">+ Novo subcontratado</button></div>
+    <div class="field" id="obraValorSubRow"><label for="f_valor_sub">Valor a pagar ao subcontratado (US$)</label>
+      <input id="f_valor_sub" name="valor_subcontratado" type="number" min="0" step="0.01" inputmode="decimal"
+        value="${Number(o.valor_subcontratado)>0?Number(o.valor_subcontratado):""}" placeholder="0.00"></div>
     <div class="field full"><label for="f_observacoes">Observações</label>
       <textarea id="f_observacoes" name="observacoes" placeholder="Escopo, materiais, observações do cliente…">${esc(o.observacoes||"")}</textarea></div>
   </div><div class="modal-actions">
     <button class="btn" type="button" id="obraCancelBtn">Cancelar</button>
     <button class="btn primary" type="submit">Salvar obra</button></div></form>`);
   $("#obraCancelBtn").onclick=()=>{ if(hooks?.onCancel) hooks.onCancel(); else closeModal(); };
+  const paintSubRows=()=>{
+    const sim=$("#f_tem_sub").value==="sim";
+    $("#obraSubRow").style.display=sim?"":"none";
+    $("#obraValorSubRow").style.display=sim?"":"none";
+  };
+  $("#f_tem_sub").onchange=paintSubRows; paintSubRows();
+  $("#obraNovoSubBtn").onclick=()=>{
+    const snapshot=formData($("#obraForm"));
+    openSubForm();
+    const subForm=$("#subForm");
+    if(subForm){
+      const original=subForm.onsubmit;
+      subForm.onsubmit=async e=>{
+        await original(e);
+        const novo=[...(data.subcontratados||[])].sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||"")))[0];
+        openObraForm(id,hooks);
+        const form=$("#obraForm");
+        if(form){
+          Object.entries(snapshot).forEach(([k,val])=>{ if(form.elements[k]) form.elements[k].value=val; });
+          form.elements.tem_sub.value="sim";
+          form.elements.tem_sub.dispatchEvent(new Event("change"));
+          if(novo) form.elements.subcontratado_id.value=novo.id;
+        }
+      };
+    }
+  };
   $("#obraForm").onsubmit=async e=>{
     e.preventDefault(); const v=formData(e.target);
     if(v.data_fim<v.data_inicio){ alert("A data de término não pode ser antes do início."); return; }
     try{
-      const saved=await persist("obras",{id:id||uid(),nome:v.nome.trim(),cliente:v.cliente.trim(),endereco:v.endereco.trim(),
+      if(v.tem_sub==="sim" && !v.subcontratado_id){ alert("Selecione o subcontratado ou cadastre um novo."); return; }
+      const recObra={id:id||uid(),nome:v.nome.trim(),cliente:v.cliente.trim(),endereco:v.endereco.trim(),
         cidade:v.cidade.trim(),data_inicio:v.data_inicio,data_fim:v.data_fim,status:v.status,cor:v.cor,
-        observacoes:v.observacoes.trim()});
+        observacoes:v.observacoes.trim()};
+      if(!migrationPendingPacote){
+        recObra.valor=Number(String(v.valor||"0").replace(",","."))||0;
+        recObra.valor_extra=Number(o.valor_extra||0);
+        recObra.subcontratado_id=v.tem_sub==="sim"?(v.subcontratado_id||null):null;
+        recObra.valor_subcontratado=v.tem_sub==="sim"
+          ? (Number(String(v.valor_subcontratado||"0").replace(",","."))||0) : 0;
+      }
+      const saved=await persist("obras",recObra);
       render();
       if(hooks?.onSaved){ hooks.onSaved(saved); notice(`Obra <strong>${esc(saved.nome)}</strong> criada e já selecionada.`,"ok"); }
       else { closeModal(); notice("Obra salva.","ok"); }
@@ -1356,26 +1742,35 @@ function openObraForm(id=null,hooks=null){
 }
 
 function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null){
-  if(!data.pessoas.length){ alert("Cadastre uma pessoa primeiro."); openPessoaForm(); return; }
-  const obrasAlocaveis=data.obras.filter(o=>!isOverhead(o)); // Overhead não aloca pessoas
+  const a=id?data.alocacoes.find(x=>x.id===id):null;
+  const isSub=!!(a?.subcontratado_id || preset?.subcontratado_id);
+  if(isSub && supabaseClient && currentUser && migrationPendingPacote){
+    alert("Para alocar subcontratados, rode primeiro supabase/atualizacao-periodos-e-subcontratados.sql no SQL Editor do Supabase.");
+    return;
+  }
+  if(!isSub && !data.pessoas.length){ alert("Cadastre uma pessoa primeiro."); openPessoaForm(); return; }
+  if(isSub && !(data.subcontratados||[]).length){ alert("Cadastre um subcontratado primeiro."); openSubForm(); return; }
+  const obrasAlocaveis=data.obras.filter(o=>!isOverhead(o)); // Overhead não aloca ninguém
   if(!obrasAlocaveis.length){
     alert("Cadastre uma obra primeiro. (O Overhead é só para entradas e saídas.)");
     openObraForm(null,{onSaved:saved=>openAllocForm(id,pessoaId,dayIso,saved.id,preset)});
     return;
   }
-  const a=id?data.alocacoes.find(x=>x.id===id):null;
   const start=preset?.data_inicio||a?.data_inicio||dayIso||iso(new Date());
   const end=preset?.data_fim||a?.data_fim||dayIso||start;
-  const selPessoa=preset?.pessoa_id||a?.pessoa_id||pessoaId||data.pessoas[0].id;
+  const subjects=isSub?(data.subcontratados||[]).slice().sort(ordemManual)
+                     :data.pessoas.filter(p=>p.ativo!==false).sort(ordemManual);
+  const selSubject=preset?.subcontratado_id||preset?.pessoa_id||a?.subcontratado_id||a?.pessoa_id||pessoaId||subjects[0].id;
   const wantedObra=preset?.obra_id||obraId||a?.obra_id;
   const selObra=obrasAlocaveis.some(o=>o.id===wantedObra)?wantedObra:obrasAlocaveis[0].id;
+  const selPeriodo=preset?.periodo||(a?periodoDe(a):"dia_todo");
   const clickedDay=a && dayIso && dayIso>=a.data_inicio && dayIso<=a.data_fim ? dayIso : a?.data_inicio;
-  allocFormContext={id,clickedDay};
-  openModal(`<h2>${id?"Editar alocação":"Alocar pessoa em uma obra"}</h2>
-  <p class="sub">Escolha quem vai, para qual obra, em quais dias e em que horário. Sem horário = dia todo. Manhã numa obra e tarde noutra <strong>não</strong> gera conflito — ex.: Canton das 07:00 às 11:00 e depois Hilton das 11:00 às 15:00.</p>
+  allocFormContext={id,clickedDay,isSub};
+  openModal(`<h2>${id?"Editar alocação":isSub?"Alocar subcontratado em uma obra":"Alocar pessoa em uma obra"}</h2>
+  <p class="sub">Escolha quem vai, para qual obra, em quais dias e em que período: <strong>manhã</strong>, <strong>tarde</strong> ou <strong>dia todo</strong>. Manhã numa obra e tarde noutra <strong>não</strong> gera conflito. Manhã + tarde na <strong>mesma</strong> obra vira um registro só de dia todo.</p>
   <form id="allocForm"><div class="form">
-    <div class="field"><label for="f_pessoa_id">Pessoa *</label><select id="f_pessoa_id" name="pessoa_id" required>
-      ${data.pessoas.filter(p=>p.ativo!==false).map(p=>`<option value="${p.id}" ${p.id===selPessoa?"selected":""}>${esc(p.nome)}${p.funcao?" — "+esc(p.funcao):""}</option>`).join("")}
+    <div class="field"><label for="f_subject_id">${isSub?"Subcontratado":"Pessoa"} *</label><select id="f_subject_id" name="subject_id" required>
+      ${subjects.map(p=>`<option value="${p.id}" ${p.id===selSubject?"selected":""}>${esc(p.nome)}${!isSub&&p.funcao?" — "+esc(p.funcao):""}</option>`).join("")}
     </select></div>
     <div class="field"><label for="f_obra_id">Obra *</label><select id="f_obra_id" name="obra_id" required>
       ${obrasAlocaveis.map(o=>`<option value="${o.id}" ${o.id===selObra?"selected":""}>${esc(o.nome)} (${fmt(o.data_inicio)} → ${fmt(o.data_fim)})</option>`).join("")}
@@ -1383,14 +1778,14 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
       <button class="btn small" type="button" onclick="createObraFromAlloc()">+ Nova obra</button></div>
     ${field("Primeiro dia *","data_inicio",start,"date","required")}
     ${field("Último dia *","data_fim",end,"date","required")}
-    ${field("Hora de início","hora_inicio",(preset?.hora_inicio??a?.hora_inicio??"").slice(0,5),"time")}
-    ${field("Hora de fim","hora_fim",(preset?.hora_fim??a?.hora_fim??"").slice(0,5),"time")}
-    <div class="field full"><span class="hint">Atalhos:
-      <button class="btn small" type="button" onclick="setAllocTime('07:00','11:00')">🌅 Manhã 07:00–11:00</button>
-      <button class="btn small" type="button" onclick="setAllocTime('11:00','15:00')">🌇 Tarde 11:00–15:00</button>
-      <button class="btn small" type="button" onclick="setAllocTime('','')">Dia todo</button></span></div>
+    <div class="field full"><label>Período *</label>
+      <div class="toggle-row" style="grid-template-columns:1fr 1fr 1fr">
+        <button class="toggle-btn" id="periodoManha" type="button">🌅 Manhã</button>
+        <button class="toggle-btn" id="periodoTarde" type="button">🌇 Tarde</button>
+        <button class="toggle-btn" id="periodoDiaTodo" type="button">Dia todo</button>
+      </div></div>
     <div class="field full"><label for="f_observacoes">Observações</label>
-      <textarea id="f_observacoes" name="observacoes" placeholder="Tarefa da pessoa nesses dias…">${esc(preset?.observacoes??a?.observacoes??"")}</textarea></div>
+      <textarea id="f_observacoes" name="observacoes" placeholder="Tarefa nesses dias…">${esc(preset?.observacoes??a?.observacoes??"")}</textarea></div>
   </div>
   <div id="allocWarning" class="hint" style="margin-top:12px"></div>
   <div class="modal-actions">
@@ -1399,17 +1794,37 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
     ${id?`<button class="btn" type="button" onclick="openHoraExtraForm('${id}','${clickedDay}')">⏱️ Hora extra</button>`:""}
     <button class="btn primary" type="submit">Salvar alocação</button></div></form>`);
+  let periodo=selPeriodo;
+  const paintPeriodo=()=>{
+    $("#periodoManha").className="toggle-btn"+(periodo==="manha"?" active-entrada":"");
+    $("#periodoTarde").className="toggle-btn"+(periodo==="tarde"?" active-saida":"");
+    $("#periodoDiaTodo").className="toggle-btn"+(periodo==="dia_todo"?" active-entrada":"");
+  };
+  const setPeriodo=p=>{ periodo=p; paintPeriodo(); check(); };
+  $("#periodoManha").onclick=()=>setPeriodo("manha");
+  $("#periodoTarde").onclick=()=>setPeriodo("tarde");
+  $("#periodoDiaTodo").onclick=()=>setPeriodo("dia_todo");
+  paintPeriodo();
   const form=$("#allocForm");
+  const subjectName=sid=>isSub?(subcontratado(sid)?.nome||""):(pessoa(sid)?.nome||"");
+  const clashOf=v=>data.alocacoes.filter(x=>x.id!==id &&
+    (isSub?x.subcontratado_id===v.subject_id:x.pessoa_id===v.subject_id) &&
+    overlaps(x.data_inicio,x.data_fim,v.data_inicio,v.data_fim) &&
+    periodosSobrepoem(periodoDe(x),periodo));
+  const complementarOf=v=>periodo==="dia_todo" ? null : data.alocacoes.find(x=>x.id!==id &&
+    (isSub?x.subcontratado_id===v.subject_id:x.pessoa_id===v.subject_id) &&
+    x.obra_id===v.obra_id && periodoDe(x)!==periodo && periodoDe(x)!=="dia_todo" &&
+    overlaps(x.data_inicio,x.data_fim,v.data_inicio,v.data_fim));
   const check=()=>{
     const v=formData(form);
-    const novo={hora_inicio:v.hora_inicio||null,hora_fim:v.hora_fim||null};
-    const clash=data.alocacoes.filter(x=>x.id!==id && x.pessoa_id===v.pessoa_id &&
-      overlaps(x.data_inicio,x.data_fim,v.data_inicio,v.data_fim) && timesOverlap(x,novo));
-    const blocked=data.bloqueios.filter(b=>(!b.pessoa_id||b.pessoa_id===v.pessoa_id) &&
+    const clash=clashOf(v);
+    const blocked=isSub?[]:data.bloqueios.filter(b=>(!b.pessoa_id||b.pessoa_id===v.subject_id) &&
       overlaps(b.data_inicio,b.data_fim,v.data_inicio,v.data_fim));
     let msg=clash.length
-      ? `⛔ <strong>Não é possível salvar:</strong> ${esc(pessoa(v.pessoa_id)?.nome||"")} já está alocado(a) em ${clash.map(x=>esc(obra(x.obra_id)?.nome||"outra obra")+" ("+timeLabel(x)+", "+fmt(x.data_inicio)+" → "+fmt(x.data_fim)+")").join(", ")}. Uma pessoa não pode ser alocada duas vezes no mesmo horário, nem na mesma obra. Ajuste o dia/horário ou edite a alocação existente.`
-      : "✅ Sem conflito de horário nesse período.";
+      ? `⛔ <strong>Não é possível salvar:</strong> ${esc(subjectName(v.subject_id))} já está alocado(a) em ${clash.map(x=>esc(obra(x.obra_id)?.nome||"outra obra")+" ("+periodoLabel(x)+", "+fmt(x.data_inicio)+" → "+fmt(x.data_fim)+")").join(", ")}. O mesmo período duas vezes não pode — nem em outra obra, nem na mesma. Manhã numa obra e tarde noutra pode.`
+      : complementarOf(v)
+        ? `✅ Manhã + tarde na mesma obra: vai virar um registro só de <strong>dia todo</strong>.`
+        : "✅ Sem conflito de período.";
     if(clash.some(x=>x.data_inicio<x.data_fim) && v.data_inicio===v.data_fim)
       msg+=`<br>✂️ Para dividir <strong>só esse dia</strong> (ex.: manhã na obra atual e tarde em outra) sem mexer nos demais dias, feche aqui, clique na alocação existente nesse dia e use <strong>“Alterar só um dia”</strong>.`;
     if(blocked.length) msg+=`<br>🚫 <strong>Dia bloqueado:</strong> ${blocked.map(b=>esc(b.motivo||"bloqueio")+" (por "+esc(b.criado_por_email||"equipe")+")").join(", ")}.`;
@@ -1419,47 +1834,64 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
   form.onsubmit=async e=>{
     e.preventDefault(); const v=formData(e.target);
     if(v.data_fim<v.data_inicio){ alert("O último dia não pode ser antes do primeiro."); return; }
-    if((v.hora_inicio && !v.hora_fim) || (!v.hora_inicio && v.hora_fim)){
-      alert("Preencha a hora de início e a hora de fim, ou deixe as duas vazias para dia todo."); return;
-    }
-    if(v.hora_inicio && v.hora_fim<=v.hora_inicio){ alert("A hora de fim precisa ser depois da hora de início."); return; }
-    const clash=data.alocacoes.filter(x=>x.id!==id && x.pessoa_id===v.pessoa_id &&
-      overlaps(x.data_inicio,x.data_fim,v.data_inicio,v.data_fim) &&
-      timesOverlap(x,{hora_inicio:v.hora_inicio||null,hora_fim:v.hora_fim||null}));
+    const clash=clashOf(v);
     if(clash.length){
-      alert(`Não é possível salvar: ${pessoa(v.pessoa_id)?.nome||"a pessoa"} já está alocado(a) em `+
-        clash.map(x=>`${obra(x.obra_id)?.nome||"outra obra"} (${timeLabel(x)}, ${fmt(x.data_inicio)} → ${fmt(x.data_fim)})`).join(", ")+
-        `. Uma pessoa não pode ser alocada duas vezes no mesmo horário, nem na mesma obra. Ajuste o dia/horário ou edite a alocação existente.`+
+      alert(`Não é possível salvar: ${subjectName(v.subject_id)||"quem você escolheu"} já está alocado(a) em `+
+        clash.map(x=>`${obra(x.obra_id)?.nome||"outra obra"} (${periodoLabel(x)}, ${fmt(x.data_inicio)} → ${fmt(x.data_fim)})`).join(", ")+
+        `. O mesmo período duas vezes não pode — nem em outra obra, nem na mesma. Manhã numa obra e tarde noutra pode.`+
         (clash.some(x=>x.data_inicio<x.data_fim) && v.data_inicio===v.data_fim
           ? ` Para dividir só esse dia sem mexer nos demais, clique na alocação existente nesse dia e use "Alterar só um dia".` : ""));
       return;
     }
-    if(migrationPendingBloqueios && v.hora_inicio){
-      alert("Para salvar horários, rode primeiro o arquivo supabase/atualizacao-bloqueios-e-horarios.sql no SQL Editor do Supabase."); return;
-    }
+    const rec={id:id||uid(),obra_id:v.obra_id,data_inicio:v.data_inicio,data_fim:v.data_fim,
+      observacoes:v.observacoes.trim(),periodo};
+    if(isSub){ rec.subcontratado_id=v.subject_id; rec.pessoa_id=null; }
+    else { rec.pessoa_id=v.subject_id; if(!migrationPendingPacote) rec.subcontratado_id=null; }
+    if(migrationPendingPacote) delete rec.periodo;
+    if(!migrationPendingBloqueios) Object.assign(rec,periodoHoras(periodo));
+    if(!migrationPendingFinanceiro) rec.hora_extra=Number(a?.hora_extra||0);
     try{
-      const rec={id:id||uid(),pessoa_id:v.pessoa_id,obra_id:v.obra_id,
-        data_inicio:v.data_inicio,data_fim:v.data_fim,observacoes:v.observacoes.trim()};
-      if(!migrationPendingBloqueios){ rec.hora_inicio=v.hora_inicio||null; rec.hora_fim=v.hora_fim||null; }
-      if(!migrationPendingFinanceiro) rec.hora_extra=Number(a?.hora_extra||0);
+      const comp=complementarOf(v);
+      if(comp && comp.data_inicio===v.data_inicio && comp.data_fim===v.data_fim){
+        // Manhã + tarde na mesma obra e mesmo período de dias: um registro só.
+        const merged={...allocClean(comp),periodo:"dia_todo",
+          observacoes:v.observacoes.trim()||comp.observacoes||"",
+          hora_extra:Math.max(Number(comp.hora_extra||0),Number(a?.hora_extra||0))};
+        if(migrationPendingPacote) delete merged.periodo;
+        if(!migrationPendingBloqueios) Object.assign(merged,periodoHoras("dia_todo"));
+        await persist("alocacoes",merged);
+        if(id && id!==comp.id) await removeRecord("alocacoes",id);
+        closeModal(); notice("Manhã + tarde na mesma obra: juntado num registro só de <strong>dia todo</strong>.","ok"); render();
+        return;
+      }
+      if(comp && v.data_inicio===v.data_fim && comp.data_inicio<=v.data_inicio && comp.data_fim>=v.data_fim){
+        // Só esse dia vira dia todo; os demais dias da outra parte não mudam.
+        const plan=planAllocException(comp,v.data_inicio,[{
+          obra_id:v.obra_id,periodo:"dia_todo",
+          hora_extra:Number(comp.hora_extra||0),observacoes:v.observacoes.trim()||comp.observacoes||""
+        }]);
+        await applyAllocPlan(plan,comp);
+        if(id && id!==comp.id) await removeRecord("alocacoes",id);
+        closeModal(); notice("Nesse dia ficou <strong>dia todo</strong> na mesma obra; os demais dias não mudaram.","ok"); render();
+        return;
+      }
       await persist("alocacoes",rec);
       closeModal(); notice("Alocação salva na agenda.","ok"); render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
   };
 }
 
-function setAllocTime(inicio,fim){
-  const i=$("#f_hora_inicio"), f=$("#f_hora_fim");
-  if(i) i.value=inicio; if(f) f.value=fim;
-  $("#allocForm")?.dispatchEvent(new Event("input",{bubbles:true}));
-}
 function createObraFromAlloc(){
   const form=$("#allocForm"); if(!form) return;
-  const snapshot=formData(form);
+  const v=formData(form);
   const ctx=allocFormContext||{};
+  const snapshot={data_inicio:v.data_inicio,data_fim:v.data_fim,observacoes:v.observacoes,
+    periodo:$("#periodoManha")?.classList.contains("active-entrada")?"manha"
+      :$("#periodoTarde")?.classList.contains("active-saida")?"tarde":"dia_todo",
+    ...(ctx.isSub?{subcontratado_id:v.subject_id}:{pessoa_id:v.subject_id})};
   openObraForm(null,{
     onSaved:saved=>openAllocForm(ctx.id||null,null,ctx.clickedDay||null,saved.id,{...snapshot,obra_id:saved.id}),
-    onCancel:()=>openAllocForm(ctx.id||null,null,ctx.clickedDay||null,snapshot.obra_id,snapshot)
+    onCancel:()=>openAllocForm(ctx.id||null,null,ctx.clickedDay||null,v.obra_id,{...snapshot,obra_id:v.obra_id})
   });
 }
 
@@ -1469,18 +1901,20 @@ function createObraFromAlloc(){
    em "antes" (11–14), o dia da exceção (15, em duas partes) e "depois"
    (16–20) — os demais dias continuam exatamente como estavam. */
 function allocClean(a,overrides={}){
+  const periodo=overrides.periodo||periodoDe(a);
   const rec={
     id:overrides.id||a.id,
-    pessoa_id:a.pessoa_id,
+    pessoa_id:a.pessoa_id||null,
     obra_id:overrides.obra_id||a.obra_id,
     data_inicio:overrides.data_inicio||a.data_inicio,
     data_fim:overrides.data_fim||a.data_fim,
     observacoes:"observacoes" in overrides ? overrides.observacoes : (a.observacoes||"")
   };
-  if(!migrationPendingBloqueios){
-    rec.hora_inicio="hora_inicio" in overrides ? overrides.hora_inicio : (a.hora_inicio||null);
-    rec.hora_fim="hora_fim" in overrides ? overrides.hora_fim : (a.hora_fim||null);
+  if(!migrationPendingPacote){
+    rec.periodo=periodo;
+    rec.subcontratado_id=a.subcontratado_id||null;
   }
+  if(!migrationPendingBloqueios) Object.assign(rec,periodoHoras(periodo));
   if(!migrationPendingFinanceiro){
     rec.hora_extra="hora_extra" in overrides ? Number(overrides.hora_extra||0) : Number(a.hora_extra||0);
   }
@@ -1493,7 +1927,7 @@ function planAllocException(a,day,parts){
     ? allocClean(a,{id:uid(),data_inicio:addDaysIso(day,1),data_fim:a.data_fim,hora_extra:0}) : null;
   const partRecs=parts.map(part=>allocClean(a,{
     id:uid(),obra_id:part.obra_id,data_inicio:day,data_fim:day,
-    hora_inicio:part.hora_inicio,hora_fim:part.hora_fim,
+    periodo:part.periodo||periodoDe(part),
     hora_extra:Number(part.hora_extra||0),observacoes:part.observacoes
   }));
   // A primeira escrita encolhe a alocação original para um trecho que não
@@ -1505,37 +1939,38 @@ function planAllocException(a,day,parts){
 function openAllocExceptionForm(id,dayIso=null,preset=null){
   const a=data.alocacoes.find(x=>x.id===id);
   if(!a){ alert("Alocação não encontrada. Recarregue a página."); return; }
-  const p=pessoa(a.pessoa_id), o=obra(a.obra_id);
+  const isSub=!!a.subcontratado_id;
+  const p=isSub?subcontratado(a.subcontratado_id):pessoa(a.pessoa_id), o=obra(a.obra_id);
   const day=preset?.dia || (dayIso && dayIso>=a.data_inicio && dayIso<=a.data_fim ? dayIso : a.data_inicio);
   exceptionFormContext={id,day};
   const otherObra=data.obras.find(x=>x.id!==a.obra_id && !isOverhead(x));
-  const firstStart=(preset?.inicio1??a.hora_inicio??"07:00").slice(0,5);
-  let firstEnd=preset?.fim1 || (a.hora_fim && a.hora_fim.slice(0,5)<="11:00" ? a.hora_fim.slice(0,5) : "11:00");
-  if(firstEnd<=firstStart) firstEnd="11:00";
+  const periodo1=preset?.periodo1||(periodoDe(a)==="tarde"?"tarde":"manha");
+  const periodo2=preset?.periodo2||"tarde";
   const obraOptions=sel=>data.obras.filter(x=>!isOverhead(x)).map(x=>
     `<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.nome)}</option>`).join("");
+  const periodoOptions=sel=>Object.entries(PERIODOS).map(([k,v])=>
+    `<option value="${k}" ${k===sel?"selected":""}>${v}</option>`).join("");
   openModal(`<h2>✂️ Alterar só um dia</h2>
   <p class="sub"><strong>${esc(p?.nome||"Pessoa")}</strong> está em <strong>${esc(o?.nome||"obra")}</strong>
-  de ${fmt(a.data_inicio)} a ${fmt(a.data_fim)} (${esc(timeLabel(a))}).
+  de ${fmt(a.data_inicio)} a ${fmt(a.data_fim)} (${esc(periodoLabel(a))}).
   Aqui você muda <strong>um único dia</strong> — por exemplo, manhã na obra atual e tarde em outra.
-  <strong>Os demais dias não mudam.</strong></p>
+  <strong>Os demais dias não mudam.</strong> Manhã + tarde na mesma obra vira dia todo.</p>
   <form id="allocExceptionForm"><div class="form">
     ${field("Dia da exceção *","dia",day,"date",`required min="${a.data_inicio}" max="${a.data_fim}"`)}
     <div class="field"><label for="f_obra1">Primeira parte — obra *</label>
       <select id="f_obra1" name="obra1" required>${obraOptions(preset?.obra1||a.obra_id)}</select>
       <button class="btn small" type="button" onclick="createObraFromException('obra1')">+ Nova obra</button></div>
-    ${field("Primeira parte — início","inicio1",firstStart,"time")}
-    ${field("Primeira parte — fim","fim1",firstEnd,"time")}
+    <div class="field"><label for="f_periodo1">Primeira parte — período</label>
+      <select id="f_periodo1" name="periodo1">${periodoOptions(periodo1)}</select></div>
     <div class="field full"><label class="check">
       <input type="checkbox" name="incluir2" ${preset && !preset.incluir2?"":"checked"}> Segunda parte do dia (outra obra, ex.: à tarde)</label></div>
     <div class="field"><label for="f_obra2">Segunda parte — obra</label>
       <select id="f_obra2" name="obra2">${obraOptions(preset?.obra2||otherObra?.id||a.obra_id)}</select>
       <button class="btn small" type="button" onclick="createObraFromException('obra2')">+ Nova obra</button></div>
-    ${field("Segunda parte — início","inicio2",preset?.inicio2||"11:00","time")}
-    ${field("Segunda parte — fim","fim2",preset?.fim2||"15:00","time")}
+    <div class="field"><label for="f_periodo2">Segunda parte — período</label>
+      <select id="f_periodo2" name="periodo2">${periodoOptions(periodo2)}</select></div>
     <div class="field full"><label for="f_obs_excecao">Observações desse dia</label>
-      <textarea id="f_obs_excecao" name="obs_excecao" placeholder="Ex.: só nesse dia vai à tarde para a outra obra…">${esc(preset?.obs_excecao??a.observacoes??"")}</textarea>
-      <span class="hint">Sem horário numa parte = dia todo (aí não cabe segunda parte).</span></div>
+      <textarea id="f_obs_excecao" name="obs_excecao" placeholder="Ex.: só nesse dia vai à tarde para a outra obra…">${esc(preset?.obs_excecao??a.observacoes??"")}</textarea></div>
   </div>
   <div class="modal-actions">
     <button class="btn" type="button" onclick="openAllocForm('${a.id}',null,'${day}')">Voltar</button>
@@ -1546,28 +1981,23 @@ function openAllocExceptionForm(id,dayIso=null,preset=null){
     if(!dia || dia<a.data_inicio || dia>a.data_fim){
       alert(`Escolha um dia entre ${fmt(a.data_inicio)} e ${fmt(a.data_fim)}.`); return;
     }
-    const rawParts=[{obra_id:v.obra1,hora_inicio:v.inicio1||null,hora_fim:v.fim1||null}];
-    if(v.incluir2) rawParts.push({obra_id:v.obra2,hora_inicio:v.inicio2||null,hora_fim:v.fim2||null});
-    for(const part of rawParts){
-      if((part.hora_inicio && !part.hora_fim) || (!part.hora_inicio && part.hora_fim)){
-        alert("Preencha a hora de início e a de fim de cada parte, ou deixe as duas vazias para dia todo."); return;
-      }
-      if(part.hora_inicio && part.hora_fim<=part.hora_inicio){
-        alert("A hora de fim precisa ser depois da hora de início."); return;
-      }
+    let rawParts=[{obra_id:v.obra1,periodo:v.periodo1}];
+    if(v.incluir2) rawParts.push({obra_id:v.obra2,periodo:v.periodo2});
+    if(rawParts.length===2 && rawParts[0].obra_id===rawParts[1].obra_id &&
+       rawParts[0].periodo!=="dia_todo" && rawParts[1].periodo!=="dia_todo" &&
+       rawParts[0].periodo!==rawParts[1].periodo){
+      rawParts=[{obra_id:v.obra1,periodo:"dia_todo"}]; // manhã+tarde mesma obra
+    }else if(rawParts.length===2 && periodosSobrepoem(rawParts[0].periodo,rawParts[1].periodo)){
+      alert("As duas partes do dia são o mesmo período. Use manhã numa obra e tarde na outra, ou dia todo numa só."); return;
     }
-    if(rawParts.length===2 && timesOverlap(rawParts[0],rawParts[1])){
-      alert("As duas partes do dia se sobrepõem. Ajuste os horários — ex.: manhã 07:00–11:00 e tarde 11:00–15:00."); return;
-    }
-    if(migrationPendingBloqueios && rawParts.some(part=>part.hora_inicio)){
-      alert("Para salvar horários, rode primeiro o arquivo supabase/atualizacao-bloqueios-e-horarios.sql no SQL Editor do Supabase."); return;
-    }
-    const clash=data.alocacoes.filter(x=>x.id!==a.id && x.pessoa_id===a.pessoa_id &&
-      x.data_inicio<=dia && x.data_fim>=dia && rawParts.some(part=>timesOverlap(x,part)));
+    const clash=data.alocacoes.filter(x=>x.id!==a.id &&
+      (isSub?x.subcontratado_id===a.subcontratado_id:x.pessoa_id===a.pessoa_id) &&
+      x.data_inicio<=dia && x.data_fim>=dia &&
+      rawParts.some(part=>periodosSobrepoem(periodoDe(x),part.periodo)));
     if(clash.length){
       alert(`Não é possível salvar: ${p?.nome||"a pessoa"} já está alocado(a) nesse dia em `+
-        clash.map(x=>`${obra(x.obra_id)?.nome||"outra obra"} (${timeLabel(x)})`).join(", ")+
-        `. Ajuste os horários ou edite aquela alocação.`); return;
+        clash.map(x=>`${obra(x.obra_id)?.nome||"outra obra"} (${periodoLabel(x)})`).join(", ")+
+        `. Ajuste os períodos ou edite aquela alocação.`); return;
     }
     const parts=rawParts.map((part,i)=>({...part,
       hora_extra:i===0?Number(a.hora_extra||0):0,
@@ -1576,9 +2006,12 @@ function openAllocExceptionForm(id,dayIso=null,preset=null){
     const kept=[];
     if(plan.before) kept.push(`${fmt(plan.before.data_inicio)} → ${fmt(plan.before.data_fim)}`);
     if(plan.after) kept.push(`${fmt(plan.after.data_inicio)} → ${fmt(plan.after.data_fim)}`);
-    const dayDesc=parts.map(part=>`${obra(part.obra_id)?.nome||"obra"} (${timeLabel(part)})`).join(" + ");
-    if(!confirm(`Alterar só o dia ${fmt(dia)}?\n\nNesse dia: ${dayDesc}.\n`+
-      (kept.length?`Os demais dias (${kept.join(" e ")}) continuam em ${o?.nome||"obra atual"} (${timeLabel(a)}), sem alteração.`:"")))
+    const dayDesc=parts.map(part=>`${obra(part.obra_id)?.nome||"obra"} (${PERIODOS[part.periodo]})`).join(" + ");
+    if(!confirm(`Alterar só o dia ${fmt(dia)}?
+
+Nesse dia: ${dayDesc}.
+`+
+      (kept.length?`Os demais dias (${kept.join(" e ")}) continuam em ${o?.nome||"obra atual"} (${periodoLabel(a)}), sem alteração.`:"")))
       return;
     try{
       await applyAllocPlan(plan,a);
@@ -1633,7 +2066,7 @@ function openHoraExtraForm(id,dayIso=null){
     alert("Para salvar hora extra, rode primeiro o arquivo supabase/atualizacao-financeiro-e-hora-extra.sql no SQL Editor do Supabase.");
     return;
   }
-  const p=pessoa(a.pessoa_id), o=obra(a.obra_id);
+  const p=a.subcontratado_id?subcontratado(a.subcontratado_id):pessoa(a.pessoa_id), o=obra(a.obra_id);
   const day=dayIso && dayIso>=a.data_inicio && dayIso<=a.data_fim ? dayIso : a.data_inicio;
   openModal(`<h2>⏱️ Hora extra</h2>
   <p class="sub"><strong>${esc(p?.nome||"Pessoa")}</strong> em <strong>${esc(o?.nome||"obra")}</strong>,
@@ -1655,8 +2088,7 @@ function openHoraExtraForm(id,dayIso=null){
       }else{
         // Divide a alocação: antes/depois intactos, só o dia aberto muda.
         const plan=planAllocException(a,day,[{
-          obra_id:a.obra_id,
-          hora_inicio:a.hora_inicio||null,hora_fim:a.hora_fim||null,
+          obra_id:a.obra_id,periodo:periodoDe(a),
           hora_extra:valor,observacoes:a.observacoes||""
         }]);
         await applyAllocPlan(plan,a);
@@ -1722,14 +2154,14 @@ function exportWeekExcel(){
     });
     Object.entries(byObra).forEach(([obraId,list])=>{
       const o=obra(obraId); if(!o || isOverhead(o)) return;
-      const sorted=list.slice().sort((x,y)=>(x.hora_inicio||"00:00").localeCompare(y.hora_inicio||"00:00"));
+      const sorted=list.slice().sort((x,y)=>PERIODO_ORDEM[periodoDe(x)]-PERIODO_ORDEM[periodoDe(y)]);
       rows.push({
         "Data":fmt(dayIso),
         "Obra":o.nome,
-        "Pessoas na obra":sorted.map(a=>`${pessoa(a.pessoa_id)?.nome||"?"} (${timeLabel(a)}${Number(a.hora_extra||0)?", "+horaExtraLabel(a.hora_extra):""})`).join("; "),
+        "Pessoas na obra":sorted.map(a=>`${pessoa(a.pessoa_id)?.nome||subcontratado(a.subcontratado_id)?.nome||"?"} (${periodoLabel(a)}${Number(a.hora_extra||0)?", "+horaExtraLabel(a.hora_extra):""})`).join("; "),
         "Início da obra":fmt(o.data_inicio),
         "Fim da obra":fmt(o.data_fim),
-        "Horários de trabalho":[...new Set(sorted.map(timeLabel))].join("; "),
+        "Período":[...new Set(sorted.map(periodoLabel))].join("; "),
         "Horas extras":sorted.reduce((s,a)=>s+Number(a.hora_extra||0),0)||""
       });
     });
@@ -1740,7 +2172,7 @@ function exportWeekExcel(){
         "Pessoas na obra":b.pessoa_id?(pessoa(b.pessoa_id)?.nome||"?"):"Todos",
         "Início da obra":fmt(b.data_inicio),
         "Fim da obra":fmt(b.data_fim),
-        "Horários de trabalho":"Bloqueado por "+(b.criado_por_email||"equipe"),
+        "Período":"Bloqueado por "+(b.criado_por_email||"equipe"),
         "Horas extras":""
       });
     });
@@ -1763,7 +2195,7 @@ function exportWeekExcel(){
     a.download=filename.replace(".xlsx",".csv"); a.click();
     URL.revokeObjectURL(a.href);
   }
-  notice(`Planilha da semana exportada: <strong>${esc(filename)}</strong> com data, obra, pessoas, início/fim da obra e horários.`,"ok");
+  notice(`Planilha da semana exportada: <strong>${esc(filename)}</strong> com data, obra, pessoas, início/fim da obra e períodos.`,"ok");
 }
 
 /* ---------- Login ---------- */

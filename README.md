@@ -2,11 +2,20 @@
 
 Aplicativo web para gerenciar obras e a semana da equipe:
 
-- **Obras**: nome, cliente, endereço, cidade, data de início, data de término, status e cor na agenda.
-  Busca por nome/cliente/endereço e filtro por situação (todas, em aberto,
-  em andamento, planejada, pausada, concluída), com contadores. Projetos
-  **em aberto ficam sempre no topo**; concluídos vão para o fim.
+- **Obras**: nome, cliente, endereço, cidade, data de início, data de término, status, cor na agenda,
+  **valor da obra** e **subcontratado** (sim/não, um por obra, com o valor a
+  pagar a ele). Busca e filtro por situação, com contadores. **Em andamento
+  sempre primeiro** e concluídas por último; dentro de cada situação dá para
+  ordenar por data de cadastramento (mais antiga/recente), nome ou valor.
+  Cada cartão mostra o relatório: total a receber, entradas, falta receber,
+  saídas, repasse/pago/restante do subcontratado, fim do serviço dele (fim da
+  obra) e quanto fica para a empresa.
 - **Pessoas**: nome, função, telefone/WhatsApp, observações e ativo/inativo.
+- **Subcontratados**: empresas/pessoas contratadas (nome, telefone, documento,
+  descrição), com valor total, pago e restante somados automaticamente das
+  obras e das saídas ligadas a eles na Movimentação.
+- **Prazos**: quando cada obra termina, quantos dias faltam, o subcontratado
+  como subcategoria (nome e telefone) e botão para confirmar a conclusão.
 - **Semana da equipe**: quadro com cada pessoa × cada dia (segunda a sábado, segunda a sexta ou semana inteira).
   - Dia **livre** aparece em verde — clique nele para encaixar a pessoa em uma obra/projeto novo.
   - Se a pessoa ficar em duas obras no mesmo dia, o app marca o **conflito** em vermelho.
@@ -110,17 +119,22 @@ Uma alocação pode ser mais curta que a obra (ex.: a pessoa só vai de quarta a
 - Fotos e documentos da obra (Supabase Storage).
 - Avisos de obra terminando e de dias livres na próxima semana.
 
-## Bloqueio de dia, horários e Excel
+## Bloqueio de dia, períodos e Excel
 
 - **🚫 Bloquear dia**: bloqueia um dia/período para todos (holiday/feriado)
   ou para uma pessoa (folga, falta, férias), com motivo/descrição. Na
   agenda aparece quem bloqueou; bloqueios entram no Histórico.
-- **Horários na alocação**: hora de início/fim opcionais (sem horário =
-  dia todo), com atalhos **Manhã 07:00–11:00** e **Tarde 11:00–15:00**.
-  Manhã numa obra e tarde noutra não gera conflito; só
-  horários sobrepostos **não salvam** — a mesma pessoa não pode ser
-  alocada duas vezes no mesmo horário, nem na mesma obra (trava no app
-  e no banco de dados).
+- **Períodos na alocação** (sem horários): **Manhã**, **Tarde** ou
+  **Dia todo**. Manhã numa obra e tarde noutra não gera conflito; o mesmo
+  período duas vezes **não salva** — nem em outra obra, nem na mesma (trava
+  no app e no banco). Manhã + tarde na **mesma** obra junta num registro só
+  de dia todo. Se só tiver manhã (ou só tarde), a célula do dia mostra o
+  botão **+ Tarde** / **+ Manhã** para adicionar a outra parte.
+- **Ordem da semana**: setas ↑ ↓ ao lado do nome ordenam pessoas e
+  subcontratados do seu jeito (ordem salva). No cabeçalho de cada dia,
+  **Ordenar por obra** agrupa as linhas pela obra daquele dia (livres por
+  último); **Ordenar por pessoa** volta à ordem manual. A semana tem
+  visualização separada de **Pessoas** e de **Subcontratados**.
 - **⏱️ Hora extra**: botão ao lado de "Salvar alocação" na janela de
   editar a alocação. Clica, escolhe na lista (30min, 1h, 1h30…) e
   salva — vale **só para o dia que foi aberto**, mesmo em alocação de
@@ -134,13 +148,14 @@ Uma alocação pode ser mais curta que a obra (ex.: a pessoa só vai de quarta a
   20) e em "Alterar só um dia", dá para dividir um único dia (ex.: dia
   15 de manhã na obra atual e à tarde em outra) sem mexer nos demais
   dias — a alocação é dividida em antes (11–14), o dia da exceção (15)
-  e depois (16–20), mantendo obra e horário originais nos outros dias.
+  e depois (16–20), mantendo obra e período originais nos outros dias.
 - **📊 Exportar Excel**: baixa a planilha da semana visível (.xlsx) com
-  Data, Obra, Pessoas na obra, Início da obra, Fim da obra e Horários
-  de trabalho, incluindo os dias bloqueados.
+  Data, Obra, Pessoas na obra, Início da obra, Fim da obra e Período,
+  incluindo os dias bloqueados.
 
-Para ativar bloqueio/horários num banco já existente, rode
-`supabase/atualizacao-bloqueios-e-horarios.sql` no SQL Editor do Supabase.
+Para ativar bloqueio/períodos num banco já existente, rode
+`supabase/atualizacao-bloqueios-e-horarios.sql` e depois
+`supabase/atualizacao-periodos-e-subcontratados.sql` no SQL Editor do Supabase.
 
 ## Movimentação (entradas e saídas)
 
@@ -154,9 +169,12 @@ Para ativar bloqueio/horários num banco já existente, rode
   **Saída**; menu suspenso **Overhead ou obra** (toda obra nova
   aparece lá; o Overhead é criado sozinho se ainda não existir);
   menu suspenso de **categoria** com botão extra
-  **+ Nova categoria**; **upload de foto ou PDF**; **descrição**; e
-  botão **Salvar**. **Sem campo de valor** e sem campo de data — a
-  data é a do dia do lançamento.
+  **+ Nova categoria**; **valor**; **subcontratado** opcional (numa saída,
+  baixa do que falta pagar a ele naquela obra); **upload de foto ou PDF**;
+  **descrição**; e botão **Salvar**. Sem campo de data — a data é a do dia
+  do lançamento. Entrada numa obra que já tem valor pergunta se é **valor
+  extra**; confirmando, o total a receber da obra aumenta. Se o valor da
+  obra estiver vazio, as entradas contam como o total a receber.
 - **Categorias** (lista única para entrada e saída, grafia
   corrigida): Receita do Trabalho, Materiais, Mão de Obra,
   Dumpster / Descarte, Aluguel de Equipamento, Combustível,
@@ -183,5 +201,6 @@ Para ativar bloqueio/horários num banco já existente, rode
 Para ativar a Movimentação/hora extra num banco já existente, rode
 `supabase/atualizacao-financeiro-e-hora-extra.sql` no SQL Editor do
 Supabase. Para o upload de foto/PDF, rode também
-`supabase/atualizacao-upload-lancamentos.sql`. E para salvar sem
-campo de valor, rode `supabase/atualizacao-movimentacao-sem-valor.sql`.
+`supabase/atualizacao-upload-lancamentos.sql`. Para períodos,
+subcontratados e valores, rode
+`supabase/atualizacao-periodos-e-subcontratados.sql`.
