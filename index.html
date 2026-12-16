@@ -1749,8 +1749,9 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
   }
   if(!isSub && !data.pessoas.length){ alert("Cadastre uma pessoa primeiro."); openPessoaForm(); return; }
   if(isSub && !(data.subcontratados||[]).length){ alert("Cadastre um subcontratado primeiro."); openSubForm(); return; }
-  // Overhead não aloca ninguém; obra concluída não recebe alocação nova
-  // (ao editar uma alocação antiga dela, ela continua na lista).
+  // Overhead não aloca ninguém; obra concluída não aparece. Planejada e
+  // pausada aparecem na lista, mas só recebem alocação depois que o
+  // registro da obra for alterado para "Em andamento".
   const obrasAlocaveis=data.obras.filter(o=>!isOverhead(o) &&
     (o.status!=="concluida" || o.id===a?.obra_id));
   if(!obrasAlocaveis.length){
@@ -1775,7 +1776,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
       ${subjects.map(p=>`<option value="${p.id}" ${p.id===selSubject?"selected":""}>${esc(p.nome)}${!isSub&&p.funcao?" — "+esc(p.funcao):""}</option>`).join("")}
     </select></div>
     <div class="field"><label for="f_obra_id">Obra *</label><select id="f_obra_id" name="obra_id" required>
-      ${obrasAlocaveis.map(o=>`<option value="${o.id}" ${o.id===selObra?"selected":""}>${esc(o.nome)} (${fmt(o.data_inicio)} → ${fmt(o.data_fim)})${o.status==="concluida"?" — concluída":""}</option>`).join("")}
+      ${obrasAlocaveis.map(o=>`<option value="${o.id}" ${o.id===selObra?"selected":""}>${esc(o.nome)} (${fmt(o.data_inicio)} → ${fmt(o.data_fim)})${o.status!=="andamento"?" — "+(STATUS[o.status]||o.status):""}</option>`).join("")}
     </select>
       <button class="btn small" type="button" onclick="createObraFromAlloc()">+ Nova obra</button></div>
     ${field("Primeiro dia *","data_inicio",start,"date","required")}
@@ -1823,8 +1824,11 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     const blocked=isSub?[]:data.bloqueios.filter(b=>(!b.pessoa_id||b.pessoa_id===v.subject_id) &&
       overlaps(b.data_inicio,b.data_fim,v.data_inicio,v.data_fim));
     const obraSel=obra(v.obra_id);
+    const naoAndamento=obraSel && obraSel.status!=="andamento" && v.obra_id!==a?.obra_id;
     const foraDoPrazo=obraSel && (v.data_inicio<obraSel.data_inicio || v.data_fim>obraSel.data_fim);
-    let msg=foraDoPrazo
+    let msg=naoAndamento
+      ? `⛔ <strong>Obra ${esc(STATUS[obraSel.status]||obraSel.status)}:</strong> ${esc(obraSel.nome)} só recebe alocação depois que o registro dela for alterado para <strong>Em andamento</strong> (aba Obras → Editar).`
+      : foraDoPrazo
       ? `⛔ <strong>Fora do prazo da obra:</strong> ${esc(obraSel.nome)} vai de ${fmt(obraSel.data_inicio)} a ${fmt(obraSel.data_fim)}. Não dá para alocar antes do início nem depois do fim — ajuste os dias ou as datas da obra.`
       : clash.length
       ? `⛔ <strong>Não é possível salvar:</strong> ${esc(subjectName(v.subject_id))} já está alocado(a) em ${clash.map(x=>esc(obra(x.obra_id)?.nome||"outra obra")+" ("+periodoLabel(x)+", "+fmt(x.data_inicio)+" → "+fmt(x.data_fim)+")").join(", ")}. O mesmo período duas vezes não pode — nem em outra obra, nem na mesma. Manhã numa obra e tarde noutra pode.`
@@ -1841,8 +1845,8 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     e.preventDefault(); const v=formData(e.target);
     if(v.data_fim<v.data_inicio){ alert("O último dia não pode ser antes do primeiro."); return; }
     const obraAlvoAlloc=obra(v.obra_id);
-    if(obraAlvoAlloc && obraAlvoAlloc.status==="concluida" && v.obra_id!==a?.obra_id){
-      alert(`A obra "${obraAlvoAlloc.nome}" está concluída e não recebe alocação nova. Reabra a obra mudando o status dela, se precisar.`); return;
+    if(obraAlvoAlloc && obraAlvoAlloc.status!=="andamento" && v.obra_id!==a?.obra_id){
+      alert(`A obra "${obraAlvoAlloc.nome}" está ${STATUS[obraAlvoAlloc.status]||obraAlvoAlloc.status} e não recebe alocação. Altere o registro da obra para "Em andamento" (aba Obras → Editar) e tente de novo.`); return;
     }
     if(obraAlvoAlloc && (v.data_inicio<obraAlvoAlloc.data_inicio || v.data_fim>obraAlvoAlloc.data_fim)){
       alert(`Fora do prazo da obra: "${obraAlvoAlloc.nome}" vai de ${fmt(obraAlvoAlloc.data_inicio)} a ${fmt(obraAlvoAlloc.data_fim)}. Não dá para alocar antes do início nem depois do fim.`); return;
@@ -1961,7 +1965,7 @@ function openAllocExceptionForm(id,dayIso=null,preset=null){
   const periodo2=preset?.periodo2||"tarde";
   const obraOptions=sel=>data.obras.filter(x=>!isOverhead(x) &&
       (x.status!=="concluida" || x.id===a.obra_id)).map(x=>
-    `<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.nome)}${x.status==="concluida"?" — concluída":""}</option>`).join("");
+    `<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.nome)}${x.status!=="andamento"?" — "+(STATUS[x.status]||x.status):""}</option>`).join("");
   const periodoOptions=sel=>Object.entries(PERIODOS).map(([k,v])=>
     `<option value="${k}" ${k===sel?"selected":""}>${v}</option>`).join("");
   openModal(`<h2>✂️ Alterar só um dia</h2>
@@ -2006,8 +2010,8 @@ function openAllocExceptionForm(id,dayIso=null,preset=null){
     }
     for(const part of rawParts){
       const alvo=obra(part.obra_id);
-      if(alvo && alvo.status==="concluida" && part.obra_id!==a.obra_id){
-        alert(`A obra "${alvo.nome}" está concluída e não recebe alocação nova.`); return;
+      if(alvo && alvo.status!=="andamento" && part.obra_id!==a.obra_id){
+        alert(`A obra "${alvo.nome}" está ${STATUS[alvo.status]||alvo.status} e não recebe alocação. Altere o registro da obra para "Em andamento" primeiro.`); return;
       }
       if(alvo && (dia<alvo.data_inicio || dia>alvo.data_fim)){
         alert(`Fora do prazo da obra: "${alvo.nome}" vai de ${fmt(alvo.data_inicio)} a ${fmt(alvo.data_fim)} e o dia escolhido é ${fmt(dia)}.`); return;

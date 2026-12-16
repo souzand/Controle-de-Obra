@@ -183,7 +183,8 @@ create trigger alocacoes_sem_duplicidade
   before insert or update on public.alocacoes
   for each row execute function public.impedir_alocacao_duplicada();
 
--- 7) Trava: obra concluída não recebe alocação nova e ninguém é
+-- 7) Trava: só obra em andamento recebe alocação nova (planejada,
+-- pausada e concluída não) e ninguém é
 -- alocado fora das datas da obra (antes do início ou depois do fim).
 -- Divisões internas de uma alocação que já existe na obra (ex.: hora
 -- extra de um dia) continuam permitidas.
@@ -204,7 +205,7 @@ begin
     raise exception 'Fora do prazo da obra % (% a %). Nao da para alocar antes do inicio nem depois do fim.',
       ob.nome, to_char(ob.data_inicio,'DD/MM/YYYY'), to_char(ob.data_fim,'DD/MM/YYYY');
   end if;
-  if ob.status = 'concluida'
+  if ob.status <> 'andamento'
      and (TG_OP = 'INSERT' or new.obra_id is distinct from old.obra_id)
      and not exists (
        select 1 from public.alocacoes a
@@ -212,7 +213,7 @@ begin
           and ((new.pessoa_id is not null and a.pessoa_id = new.pessoa_id)
             or (new.subcontratado_id is not null and a.subcontratado_id = new.subcontratado_id))
      ) then
-    raise exception 'A obra % esta concluida e nao recebe alocacao nova.', ob.nome;
+    raise exception 'A obra % nao esta em andamento (status %) e nao recebe alocacao. Altere o registro da obra para Em andamento primeiro.', ob.nome, ob.status;
   end if;
   return new;
 end;
