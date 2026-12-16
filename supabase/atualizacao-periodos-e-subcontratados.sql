@@ -182,3 +182,43 @@ drop trigger if exists alocacoes_sem_duplicidade on public.alocacoes;
 create trigger alocacoes_sem_duplicidade
   before insert or update on public.alocacoes
   for each row execute function public.impedir_alocacao_duplicada();
+
+-- 7) Trava: obra concluída não recebe alocação nova e ninguém é
+-- alocado fora das datas da obra (antes do início ou depois do fim).
+-- Divisões internas de uma alocação que já existe na obra (ex.: hora
+-- extra de um dia) continuam permitidas.
+create or replace function public.validar_alocacao_na_obra()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  ob record;
+begin
+  select * into ob from public.obras where id = new.obra_id;
+  if not found then
+    return new;
+  end if;
+  if new.data_inicio < ob.data_inicio or new.data_fim > ob.data_fim then
+    raise exception 'Fora do prazo da obra % (% a %). Nao da para alocar antes do inicio nem depois do fim.',
+      ob.nome, to_char(ob.data_inicio,'DD/MM/YYYY'), to_char(ob.data_fim,'DD/MM/YYYY');
+  end if;
+  if ob.status = 'concluida'
+     and (TG_OP = 'INSERT' or new.obra_id is distinct from old.obra_id)
+     and not exists (
+       select 1 from public.alocacoes a
+        where a.id <> new.id and a.obra_id = new.obra_id
+          and ((new.pessoa_id is not null and a.pessoa_id = new.pessoa_id)
+            or (new.subcontratado_id is not null and a.subcontratado_id = new.subcontratado_id))
+     ) then
+    raise exception 'A obra % esta concluida e nao recebe alocacao nova.', ob.nome;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists alocacoes_validar_obra on public.alocacoes;
+create trigger alocacoes_validar_obra
+  before insert or update on public.alocacoes
+  for each row execute function public.validar_alocacao_na_obra();
