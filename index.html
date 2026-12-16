@@ -1753,7 +1753,10 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
   // pausada aparecem na lista, mas só recebem alocação depois que o
   // registro da obra for alterado para "Em andamento".
   const obrasAlocaveis=data.obras.filter(o=>!isOverhead(o) &&
-    (o.status!=="concluida" || o.id===a?.obra_id));
+    (o.status!=="concluida" || o.id===a?.obra_id))
+    // Lista em ordem: em andamento, planejada, pausada (concluída por último).
+    .sort((x,y)=>((STATUS_ORDEM[x.status]??9)-(STATUS_ORDEM[y.status]??9))
+      || x.data_inicio.localeCompare(y.data_inicio) || x.nome.localeCompare(y.nome));
   if(!obrasAlocaveis.length){
     alert("Não há obra aberta para alocar. Cadastre uma obra ou reabra uma concluída mudando o status dela. (O Overhead é só para entradas e saídas.)");
     openObraForm(null,{onSaved:saved=>openAllocForm(id,pessoaId,dayIso,saved.id,preset)});
@@ -1964,7 +1967,10 @@ function openAllocExceptionForm(id,dayIso=null,preset=null){
   const periodo1=preset?.periodo1||(periodoDe(a)==="tarde"?"tarde":"manha");
   const periodo2=preset?.periodo2||"tarde";
   const obraOptions=sel=>data.obras.filter(x=>!isOverhead(x) &&
-      (x.status!=="concluida" || x.id===a.obra_id)).map(x=>
+      (x.status!=="concluida" || x.id===a.obra_id))
+    .sort((x,y)=>((STATUS_ORDEM[x.status]??9)-(STATUS_ORDEM[y.status]??9))
+      || x.data_inicio.localeCompare(y.data_inicio) || x.nome.localeCompare(y.nome))
+    .map(x=>
     `<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.nome)}${x.status!=="andamento"?" — "+(STATUS[x.status]||x.status):""}</option>`).join("");
   const periodoOptions=sel=>Object.entries(PERIODOS).map(([k,v])=>
     `<option value="${k}" ${k===sel?"selected":""}>${v}</option>`).join("");
