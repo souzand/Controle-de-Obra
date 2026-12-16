@@ -1334,7 +1334,7 @@ function renderMovimentacao(){
       return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
         <div style="flex:1;min-width:220px">
           <strong>${esc(o.nome)}</strong> <span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>
-          <div class="person-meta">Valor da obra ${fin.valorObra>0?money(fin.valorObra):"não informado"}${fin.extra>0?" + extra "+money(fin.extra):""} · entradas ${money(fin.entradas)} · falta receber ${money(fin.faltaReceber)} · saídas ${money(fin.saidas)}</div>
+          <div class="person-meta">Valor da obra ${fin.valorObra>0?money(fin.valorObra):"não informado"}${fin.extra>0?" + extra "+money(fin.extra):""} · entradas ${money(fin.entradas)} · falta receber ${money(fin.faltaReceber)} · saídas ${money(fin.saidas)} · diferença entrada − saída <strong class="${fin.entradas-fin.saidas>=0?"money-in":"money-out"}">${money(fin.entradas-fin.saidas)}</strong></div>
         </div>
         <strong class="${saldo>=0?"money-in":"money-out"}" style="font-size:16px">${money(saldo)}</strong>
         <button class="btn small" type="button" onclick="document.querySelector('#movFiltroObra').value='${o.id}';movLimit=100;renderMovimentacao()">Ver lançamentos</button>
@@ -1350,9 +1350,10 @@ function renderMovimentacao(){
     ${overheadObra?`<button class="btn small" type="button" onclick="document.querySelector('#movFiltroObra').value='${overheadObra.id}';movLimit=100;renderMovimentacao()">Ver lançamentos do Overhead</button>`:""}
   </div>
   ${saldosHtml}
-  <div class="fin-summary" style="margin:14px 16px 0">
+  <div class="fin-summary" style="margin:14px 16px 0;grid-template-columns:repeat(4,1fr)">
     <div><b class="money-in">${money(somaEntradas)}</b><span>Entradas (${entradas})</span></div>
     <div><b class="money-out">${money(somaSaidas)}</b><span>Saídas (${saidas})</span></div>
+    <div><b class="${somaEntradas-somaSaidas>=0?"money-in":"money-out"}">${money(somaEntradas-somaSaidas)}</b><span>Diferença (entrada − saída)</span></div>
     <div><b>${todos.length}</b><span>Registros</span></div>
   </div>
   <div class="fin-list" style="margin:8px 16px 16px;max-height:none;border-top:none">
