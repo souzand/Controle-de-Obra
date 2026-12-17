@@ -580,7 +580,7 @@ function renderStats(){
   $("#stats").innerHTML=`
     <div class="stat"><b>${obrasSemana.length}</b><span>obras ativas nesta semana</span></div>
     <div class="stat"><b>${busyPeople.size}/${activePeople.length}</b><span>pessoas alocadas nesta semana</span></div>
-    <div class="stat"><b>${free}</b><span>dias livres para encaixar projetos</span></div>
+    <div class="stat"><b>${free}</b><span>vagas livres na semana (pessoas × dias)</span></div>
     <div class="stat"><b style="color:${conflicts?"var(--danger)":"inherit"}">${conflicts}</b><span>conflitos de período no mesmo dia</span></div>`;
 }
 
