@@ -994,18 +994,23 @@ async function registrarEnvioWhats(tabela,id,diaIso,resumo){
   try{ await persist("envios_whatsapp",rec); }
   catch(e){ console.error("Não registrou o envio de WhatsApp:",e); }
 }
-async function enviarWhatsAgenda(tabela,id){
-  const rec=data[tabela].find(x=>x.id===id); if(!rec) return;
+async function enviarWhatsAgenda(tabela,id,diaIso=null,janela=null){
+  const rec=data[tabela].find(x=>x.id===id); if(!rec){ janela?.close(); return; }
   if(!telefoneValido(rec.telefone)){
+    janela?.close();
     alert(`O telefone de ${rec.nome} ainda não está no formato internacional. Edite o cadastro, escolha o código do país e confira o número — aí o botão libera.`);
     return;
   }
-  const amanha=iso(addDays(new Date(),1));
-  const plano=planoDoDia(tabela,id,amanha);
-  const texto=`Olá, ${primeiroNome(rec.nome)}! 👋\nAmanhã, ${rotuloDia(amanha)}, seu local de trabalho:\n${plano}`;
-  window.open(`https://wa.me/${telefoneDigitos(rec.telefone)}?text=${encodeURIComponent(texto)}`,"_blank");
-  await registrarEnvioWhats(tabela,id,amanha,plano);
-  notice(`WhatsApp aberto para <strong>${esc(rec.nome)}</strong> com a agenda de amanhã. É só tocar em enviar lá.`,"ok");
+  const dia=diaIso||iso(addDays(new Date(),1));
+  const plano=planoDoDia(tabela,id,dia);
+  const quando=dia===iso(addDays(new Date(),1))?`Amanhã, ${rotuloDia(dia)}`
+    :dia===iso(new Date())?`Hoje, ${rotuloDia(dia)}`:rotuloDia(dia);
+  const texto=`Olá, ${primeiroNome(rec.nome)}! 👋\n${quando}, seu local de trabalho:\n${plano}`;
+  const url=`https://wa.me/${telefoneDigitos(rec.telefone)}?text=${encodeURIComponent(texto)}`;
+  if(janela && !janela.closed) janela.location.href=url;
+  else window.open(url,"_blank");
+  await registrarEnvioWhats(tabela,id,dia,plano);
+  notice(`WhatsApp aberto para <strong>${esc(rec.nome)}</strong> com o local de ${fmt(dia)}. É só tocar em enviar lá.`,"ok");
 }
 function ultimoEnvioWhats(tabela,id,diaIso){
   return (data.envios_whatsapp||[])
@@ -2030,6 +2035,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     ${id?`<button class="btn danger" type="button" onclick="deleteRecord('alocacoes','${id}','esta alocação').then(closeModal)">Remover alocação</button>`:""}
     <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
     ${id?`<button class="btn" type="button" onclick="openHoraExtraForm('${id}','${clickedDay}')">⏱️ Hora extra</button>`:""}
+    <button class="btn" type="button" id="allocWhatsBtn" title="Salva a alocação e abre o WhatsApp com o local">📲 WhatsApp</button>
     <button class="btn primary" type="submit">Salvar alocação</button></div></form>`);
   let periodo=selPeriodo;
   const paintPeriodo=()=>{
@@ -2075,19 +2081,38 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     $("#allocWarning").innerHTML=msg;
   };
   form.oninput=check; check();
+  let enviarWhatsAoSalvar=false, janelaWhats=null;
+  $("#allocWhatsBtn").onclick=()=>{
+    const v=formData(form);
+    const rec=isSub?subcontratado(v.subject_id):pessoa(v.subject_id);
+    if(rec && !telefoneValido(rec.telefone)){
+      alert(`O telefone de ${rec.nome} ainda não está no formato internacional. Edite o cadastro (aba ${isSub?"Subcontratados":"Pessoas"}), escolha o código do país e confira o número. A alocação não foi salva ainda.`);
+      return;
+    }
+    enviarWhatsAoSalvar=true;
+    janelaWhats=window.open("","_blank"); // abre já no clique; navega depois de salvar
+    form.requestSubmit();
+  };
+  const aposSalvarWhats=async v=>{
+    if(!enviarWhatsAoSalvar) return;
+    enviarWhatsAoSalvar=false;
+    await enviarWhatsAgenda(isSub?"subcontratados":"pessoas",v.subject_id,v.data_inicio,janelaWhats);
+    janelaWhats=null;
+  };
   form.onsubmit=async e=>{
     e.preventDefault(); const v=formData(e.target);
-    if(v.data_fim<v.data_inicio){ alert("O último dia não pode ser antes do primeiro."); return; }
+    const barrar=msg=>{ enviarWhatsAoSalvar=false; janelaWhats?.close(); janelaWhats=null; alert(msg); };
+    if(v.data_fim<v.data_inicio){ barrar("O último dia não pode ser antes do primeiro."); return; }
     const obraAlvoAlloc=obra(v.obra_id);
     if(obraAlvoAlloc && obraAlvoAlloc.status!=="andamento" && v.obra_id!==a?.obra_id){
-      alert(`A obra "${obraAlvoAlloc.nome}" está ${STATUS[obraAlvoAlloc.status]||obraAlvoAlloc.status} e não recebe alocação. Altere o registro da obra para "Em andamento" (aba Obras → Editar) e tente de novo.`); return;
+      barrar(`A obra "${obraAlvoAlloc.nome}" está ${STATUS[obraAlvoAlloc.status]||obraAlvoAlloc.status} e não recebe alocação. Altere o registro da obra para "Em andamento" (aba Obras → Editar) e tente de novo.`); return;
     }
     if(obraAlvoAlloc && (v.data_inicio<obraAlvoAlloc.data_inicio || v.data_fim>obraAlvoAlloc.data_fim)){
-      alert(`Fora do prazo da obra: "${obraAlvoAlloc.nome}" vai de ${fmt(obraAlvoAlloc.data_inicio)} a ${fmt(obraAlvoAlloc.data_fim)}. Não dá para alocar antes do início nem depois do fim.`); return;
+      barrar(`Fora do prazo da obra: "${obraAlvoAlloc.nome}" vai de ${fmt(obraAlvoAlloc.data_inicio)} a ${fmt(obraAlvoAlloc.data_fim)}. Não dá para alocar antes do início nem depois do fim.`); return;
     }
     const clash=clashOf(v);
     if(clash.length){
-      alert(`Não é possível salvar: ${subjectName(v.subject_id)||"quem você escolheu"} já está alocado(a) em `+
+      barrar(`Não é possível salvar: ${subjectName(v.subject_id)||"quem você escolheu"} já está alocado(a) em `+
         clash.map(x=>`${obra(x.obra_id)?.nome||"outra obra"} (${periodoLabel(x)}, ${fmt(x.data_inicio)} → ${fmt(x.data_fim)})`).join(", ")+
         `. O mesmo período duas vezes não pode — nem em outra obra, nem na mesma. Manhã numa obra e tarde noutra pode.`+
         (clash.some(x=>x.data_inicio<x.data_fim) && v.data_inicio===v.data_fim
@@ -2113,6 +2138,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
         await persist("alocacoes",merged);
         if(id && id!==comp.id) await removeRecord("alocacoes",id);
         closeModal(); notice("Manhã + tarde na mesma obra: juntado num registro só de <strong>dia todo</strong>.","ok"); render();
+        await aposSalvarWhats(v);
         return;
       }
       if(comp && v.data_inicio===v.data_fim && comp.data_inicio<=v.data_inicio && comp.data_fim>=v.data_fim){
@@ -2124,11 +2150,13 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
         await applyAllocPlan(plan,comp);
         if(id && id!==comp.id) await removeRecord("alocacoes",id);
         closeModal(); notice("Nesse dia ficou <strong>dia todo</strong> na mesma obra; os demais dias não mudaram.","ok"); render();
+        await aposSalvarWhats(v);
         return;
       }
       await persist("alocacoes",rec);
       closeModal(); notice("Alocação salva na agenda.","ok"); render();
-    }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
+      await aposSalvarWhats(v);
+    }catch(err){ enviarWhatsAoSalvar=false; janelaWhats?.close(); janelaWhats=null; alert("Erro ao salvar: "+(err.message||err)); }
   };
 }
 
