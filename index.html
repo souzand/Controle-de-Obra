@@ -1072,15 +1072,14 @@ async function copiarEscalaGrupo(){
     return;
   }
   // Agrupa por obra e período, marcando @número de quem tem telefone completo.
-  const porObra=new Map(); const semMarcacao=[];
+  const porObra=new Map();
   for(const {x,allocs} of alocados){
     for(const a of allocs){
       const o=obra(a.obra_id); if(!o) continue;
       if(!porObra.has(o.id)) porObra.set(o.id,{o,periodos:new Map()});
       const per=periodoDe(a);
       if(!porObra.get(o.id).periodos.has(per)) porObra.get(o.id).periodos.set(per,[]);
-      const mencao=telefoneValido(x.telefone)?"@"+telefoneDigitos(x.telefone):x.nome;
-      if(!telefoneValido(x.telefone) && !semMarcacao.includes(x.nome)) semMarcacao.push(x.nome);
+      const mencao="@"+primeiroNome(x.nome);
       porObra.get(o.id).periodos.get(per).push(mencao);
     }
   }
@@ -1101,7 +1100,7 @@ async function copiarEscalaGrupo(){
   }
   openModal(`<h2>📲 Escala no grupo</h2>
   <p class="sub">${copiou?"Mensagem <strong>copiada</strong>. Agora abra o grupo no seu WhatsApp, cole e envie.":"Copie a mensagem abaixo, abra o grupo no seu WhatsApp, cole e envie."}
-  ${semMarcacao.length?`<br>⚠️ Sem marcação @ (telefone incompleto): <strong>${esc(semMarcacao.join(", "))}</strong> — complete o código do país no cadastro.`:""}</p>
+</p>
   <div class="field full"><textarea id="escalaGrupoTexto" rows="12" readonly>${esc(texto)}</textarea></div>
   <div class="modal-actions">
     <button class="btn" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.querySelector('#escalaGrupoTexto').value);this.textContent='✅ Copiado'">Copiar de novo</button>
