@@ -969,7 +969,8 @@ function planoDoDia(tabela,id,diaIso){
   if(allocs.length){
     return allocs.map(a=>{
       const o=obra(a.obra_id);
-      return `${periodoLabel(a)}: ${o?o.nome:"obra"}${o&&(o.endereco||o.cidade)?" — 📍 "+[o.endereco,o.cidade].filter(Boolean).join(", "):""}`;
+      const local=o&&o.endereco?[o.endereco,o.cidade].filter(Boolean).join(", "):(o?o.nome:"obra");
+      return `${periodoLabel(a)}: ${local}`;
     }).join("\n");
   }
   if(tabela==="pessoas" && isBlocked(id,diaIso)){
@@ -1005,7 +1006,7 @@ async function enviarWhatsAgenda(tabela,id,diaIso=null,janela=null){
   const plano=planoDoDia(tabela,id,dia);
   const quando=dia===iso(addDays(new Date(),1))?`Amanhã, ${rotuloDia(dia)}`
     :dia===iso(new Date())?`Hoje, ${rotuloDia(dia)}`:rotuloDia(dia);
-  const texto=`Olá, ${primeiroNome(rec.nome)}! 👋\n${quando}, seu local de trabalho:\n${plano}`;
+  const texto=`Olá, ${primeiroNome(rec.nome)}!\n${quando}, seu local de trabalho:\n${plano}`;
   const url=`https://wa.me/${telefoneDigitos(rec.telefone)}?text=${encodeURIComponent(texto)}`;
   if(janela && !janela.closed) janela.location.href=url;
   else window.open(url,"_blank");
