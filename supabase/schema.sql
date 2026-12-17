@@ -1045,3 +1045,7 @@ drop policy if exists "equipe registra envios whatsapp" on public.envios_whatsap
 create policy "equipe registra envios whatsapp" on public.envios_whatsapp
   for insert to authenticated with check (public.pode_editar_dados(owner_id));
 grant select, insert on public.envios_whatsapp to authenticated;
+
+-- 11) Participante do grupo do WhatsApp (escala no grupo).
+alter table public.pessoas
+  add column if not exists no_grupo_whatsapp boolean not null default false;

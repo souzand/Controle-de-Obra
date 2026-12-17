@@ -194,6 +194,7 @@
           <button class="btn" id="blockDayBtn" type="button">🚫 Bloquear dia</button>
           <button class="btn" id="exportExcelBtn" type="button">📊 Exportar Excel</button>
           <button class="btn" onclick="window.print()" type="button">🖨️ Imprimir</button>
+          <button class="btn" onclick="copiarEscalaGrupo()" type="button">📲 Escala no grupo</button>
         </div>
       </div>
       <div class="board-wrap" id="boardWrap"></div>
@@ -805,6 +806,7 @@ function renderPessoas(){
       <div class="card-head"><h3>👷 ${esc(p.nome)}</h3>${ativoSelect("pessoas",p)}</div>
       <p>${esc(p.funcao||"Função não informada")}</p>
       <p>📱 ${esc(p.telefone||"Telefone não informado")}</p>
+      ${p.no_grupo_whatsapp?'<p><span class="chip">📲 Participante do grupo</span></p>':""}
       ${p.observacoes?`<p>${esc(p.observacoes)}</p>`:""}
       <div class="chips">
         <span class="chip">${free} dia(s) livre(s) nesta semana</span>
@@ -1056,6 +1058,57 @@ async function verificarAlteracoesWhats(){
     window.open(`https://wa.me/${telefoneDigitos(rec.telefone)}?text=${encodeURIComponent(texto)}`,"_blank");
     await registrarEnvioWhats(tabela,id,dia,planoNovo);
   }
+}
+async function copiarEscalaGrupo(){
+  const amanha=iso(addDays(new Date(),1));
+  const participantes=data.pessoas.filter(x=>x.ativo!==false && x.no_grupo_whatsapp===true);
+  if(!participantes.length){
+    alert("Ninguém está marcado como participante do grupo. Edite o cadastro da pessoa (aba Pessoas) e marque a caixinha \"Participante do grupo do WhatsApp\".");
+    return;
+  }
+  const alocados=participantes
+    .map(x=>({x,allocs:allocsOn(x.id,amanha)}))
+    .filter(({allocs})=>allocs.length);
+  if(!alocados.length){
+    alert("Nenhum participante do grupo está alocado amanhã ("+fmt(amanha)+"), então não há escala para copiar.");
+    return;
+  }
+  // Agrupa por obra e período, marcando @número de quem tem telefone completo.
+  const porObra=new Map(); const semMarcacao=[];
+  for(const {x,allocs} of alocados){
+    for(const a of allocs){
+      const o=obra(a.obra_id); if(!o) continue;
+      if(!porObra.has(o.id)) porObra.set(o.id,{o,periodos:new Map()});
+      const per=periodoDe(a);
+      if(!porObra.get(o.id).periodos.has(per)) porObra.get(o.id).periodos.set(per,[]);
+      const mencao=telefoneValido(x.telefone)?"@"+telefoneDigitos(x.telefone):x.nome;
+      if(!telefoneValido(x.telefone) && !semMarcacao.includes(x.nome)) semMarcacao.push(x.nome);
+      porObra.get(o.id).periodos.get(per).push(mencao);
+    }
+  }
+  const linhas=[`📋 Escala de amanhã — ${rotuloDia(amanha)}`];
+  for(const {o,periodos} of porObra.values()){
+    linhas.push("",`🏠 ${o.nome}${o.endereco||o.cidade?" — 📍 "+[o.endereco,o.cidade].filter(Boolean).join(", "):""}`);
+    for(const per of ["manha","dia_todo","tarde"]){
+      if(periodos.has(per)) linhas.push(`${periodos.get(per).join(" ")} — ${PERIODOS[per]}`);
+    }
+  }
+  const texto=linhas.join("\n");
+  let copiou=false;
+  try{ await navigator.clipboard.writeText(texto); copiou=true; }catch(e){ /* mostra para copiar na mão */ }
+  // Registra que foram informados pelo grupo: se o local mudar depois,
+  // o app pergunta se quer enviar a alteração, igual ao aviso individual.
+  for(const {x} of alocados){
+    await registrarEnvioWhats("pessoas",x.id,amanha,planoDoDia("pessoas",x.id,amanha));
+  }
+  openModal(`<h2>📲 Escala no grupo</h2>
+  <p class="sub">${copiou?"Mensagem <strong>copiada</strong>. Agora abra o grupo no seu WhatsApp, cole e envie.":"Copie a mensagem abaixo, abra o grupo no seu WhatsApp, cole e envie."}
+  ${semMarcacao.length?`<br>⚠️ Sem marcação @ (telefone incompleto): <strong>${esc(semMarcacao.join(", "))}</strong> — complete o código do país no cadastro.`:""}</p>
+  <div class="field full"><textarea id="escalaGrupoTexto" rows="12" readonly>${esc(texto)}</textarea></div>
+  <div class="modal-actions">
+    <button class="btn" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.querySelector('#escalaGrupoTexto').value);this.textContent='✅ Copiado'">Copiar de novo</button>
+    <button class="btn primary" type="button" onclick="closeModal()">Fechar</button>
+  </div>`);
 }
 function botaoWhats(tabela,rec){
   if(rec.ativo===false) return "";
@@ -1836,6 +1889,8 @@ function openPessoaForm(id=null){
     ${field("Nome *","nome",p.nome,"text","required")}
     ${field("Função","funcao",p.funcao,"text",'placeholder="Pedreiro, ajudante, pintor…"')}
     ${campoTelefone(p.telefone)}
+    <div class="field"><label class="check"><input type="checkbox" name="no_grupo_whatsapp" ${p.no_grupo_whatsapp?"checked":""} ${supabaseClient&&currentUser&&migrationPendingWhats?"disabled":""}> Participante do grupo do WhatsApp</label>
+      <span class="hint">${supabaseClient&&currentUser&&migrationPendingWhats?"Rode de novo o SQL de períodos/subcontratados para liberar esta caixinha.":"Só quem estiver marcado entra na mensagem “Escala no grupo” da Semana."}</span></div>
     <div class="field full"><label for="f_observacoes">Observações</label>
       <textarea id="f_observacoes" name="observacoes">${esc(p.observacoes||"")}</textarea></div>
   </div><div class="modal-actions">
@@ -1847,6 +1902,8 @@ function openPessoaForm(id=null){
       const recPessoa={id:id||uid(),nome:v.nome.trim(),funcao:v.funcao.trim(),telefone:montarTelefone(v),
         observacoes:v.observacoes.trim(),ativo:p.ativo!==false};
       if(!migrationPendingPacote && p.ordem!=null) recPessoa.ordem=p.ordem;
+      if(!(supabaseClient && currentUser && migrationPendingWhats))
+        recPessoa.no_grupo_whatsapp=!!v.no_grupo_whatsapp;
       await persist("pessoas",recPessoa);
       closeModal(); notice("Pessoa salva.","ok"); render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
