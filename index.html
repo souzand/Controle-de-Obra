@@ -1086,7 +1086,7 @@ async function copiarEscalaGrupo(){
   }
   const linhas=[`📋 Escala de amanhã — ${rotuloDia(amanha)}`];
   for(const {o,periodos} of porObra.values()){
-    linhas.push("",`🏠 ${o.nome}${o.endereco||o.cidade?" — 📍 "+[o.endereco,o.cidade].filter(Boolean).join(", "):""}`);
+    linhas.push("",o.endereco?`📍 ${[o.endereco,o.cidade].filter(Boolean).join(", ")}`:`🏠 ${o.nome}`);
     for(const per of ["manha","dia_todo","tarde"]){
       if(periodos.has(per)) linhas.push(`${periodos.get(per).join(" ")} — ${PERIODOS[per]}`);
     }
