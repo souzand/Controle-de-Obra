@@ -252,3 +252,7 @@ drop trigger if exists lancamentos_validar_obra on public.lancamentos;
 create trigger lancamentos_validar_obra
   before insert or update on public.lancamentos
   for each row execute function public.validar_lancamento_na_obra();
+
+-- 9) Subcontratado ativo/desativado (desativado sai da Semana).
+alter table public.subcontratados
+  add column if not exists ativo boolean not null default true;

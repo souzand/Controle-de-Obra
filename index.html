@@ -75,6 +75,9 @@
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;padding:16px}
   .card{border:1px solid var(--line);border-radius:var(--radius);padding:16px;background:#fff}
   .card h3{margin:0 0 6px;font-size:17px}
+  .card-head{display:flex;gap:10px;align-items:start;justify-content:space-between}
+  .ativo-select{border:1px solid var(--line);border-radius:9px;padding:6px 8px;background:#fff;font-weight:700;font-size:13px}
+  .card.desativado{opacity:.62}
   .card p{margin:4px 0;color:var(--muted);font-size:14px;line-height:1.45}
   .chips{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
   .chip{background:#f1f5f9;border-radius:999px;padding:4px 9px;font-size:12.5px;font-weight:600}
@@ -591,7 +594,7 @@ function moverOrdem(tabela,id,dir){
   }
   const lista=(tabela==="pessoas"
     ? data.pessoas.filter(x=>x.ativo!==false)
-    : [...(data.subcontratados||[])]).sort(ordemManual);
+    : (data.subcontratados||[]).filter(x=>x.ativo!==false)).sort(ordemManual);
   const i=lista.findIndex(x=>x.id===id), j=i+dir;
   if(i<0 || j<0 || j>=lista.length) return;
   [lista[i],lista[j]]=[lista[j],lista[i]];
@@ -616,7 +619,7 @@ function renderBoard(){
   $("#boardSubsBtn").className="btn"+(isSub?" primary":"");
   $("#orderByPersonBtn").style.display=boardSortDay?"":"none";
   $("#blockDayBtn").style.display=isSub?"none":"";
-  let subjects=(isSub ? [...(data.subcontratados||[])]
+  let subjects=(isSub ? (data.subcontratados||[]).filter(x=>x.ativo!==false)
                       : data.pessoas.filter(p=>p.ativo!==false)).sort(ordemManual);
   const allocsOf=(id,dayIso)=>isSub?allocsSubOn(id,dayIso):allocsOn(id,dayIso);
   if(boardSortDay && days.some(d=>iso(d)===boardSortDay)){
@@ -791,12 +794,12 @@ function renderPessoas(){
   const days=visibleDays();
   const list=data.pessoas
     .filter(p=>!q || [p.nome,p.funcao,p.telefone].join(" ").toLowerCase().includes(q))
-    .sort(ordemManual);
+    .sort((a,b)=>((a.ativo===false)-(b.ativo===false)) || ordemManual(a,b));
   $("#pessoasList").innerHTML = list.length ? `<div class="grid">${list.map(p=>{
     const free=days.filter(d=>allocsOn(p.id,iso(d)).length===0 && !isBlocked(p.id,iso(d))).length;
     const obrasSemana=[...new Set(days.flatMap(d=>allocsOn(p.id,iso(d)).map(a=>obra(a.obra_id)?.nome)).filter(Boolean))];
-    return `<article class="card">
-      <h3>👷 ${esc(p.nome)} ${p.ativo===false?'<span class="status pausada">Inativo</span>':""}</h3>
+    return `<article class="card ${p.ativo===false?"desativado":""}">
+      <div class="card-head"><h3>👷 ${esc(p.nome)}</h3>${ativoSelect("pessoas",p)}</div>
       <p>${esc(p.funcao||"Função não informada")}</p>
       <p>📱 ${esc(p.telefone||"Telefone não informado")}</p>
       ${p.observacoes?`<p>${esc(p.observacoes)}</p>`:""}
@@ -806,7 +809,7 @@ function renderPessoas(){
       </div>
       <div class="card-actions">
         <button class="btn small" onclick="openPessoaForm('${p.id}')">Editar</button>
-        <button class="btn small" onclick="openAllocForm(null,'${p.id}')">Alocar em obra</button>
+        ${p.ativo===false?"":`<button class="btn small" onclick="openAllocForm(null,'${p.id}')">Alocar em obra</button>`}
         <button class="btn small danger" onclick="deleteRecord('pessoas','${p.id}','esta pessoa e suas alocações')">Excluir</button>
       </div></article>`;
   }).join("")}</div>`
@@ -814,6 +817,24 @@ function renderPessoas(){
 }
 
 /* ---------- Subcontratados e prazos ---------- */
+async function alterarAtivo(tabela,id,valor){
+  const rec=data[tabela].find(x=>x.id===id); if(!rec) return;
+  if(tabela==="subcontratados" && supabaseClient && currentUser && rec.ativo===undefined){
+    alert("Para ativar/desativar subcontratado, rode de novo supabase/atualizacao-periodos-e-subcontratados.sql no SQL Editor do Supabase (ele pode rodar mais de uma vez).");
+    render(); return;
+  }
+  try{
+    await persist(tabela,{...rec,ativo:valor==="ativo"});
+    notice(`<strong>${esc(rec.nome)}</strong> agora está ${valor==="ativo"?"ativo(a) e aparece na Semana":"desativado(a) e saiu da Semana"}.`,"ok");
+    render();
+  }catch(e){ alert("Erro ao alterar: "+(e.message||e)); render(); }
+}
+function ativoSelect(tabela,rec){
+  const ativo=rec.ativo!==false;
+  return `<select class="ativo-select" aria-label="Situação" onchange="alterarAtivo('${tabela}','${rec.id}',this.value)">
+    <option value="ativo" ${ativo?"selected":""}>Ativo</option>
+    <option value="desativado" ${ativo?"":"selected"}>Desativado</option></select>`;
+}
 function renderSubcontratados(){
   const el=$("#subsList"); if(!el) return;
   if(supabaseClient && currentUser && migrationPendingPacote){
@@ -825,12 +846,12 @@ function renderSubcontratados(){
   const q=($("#searchSubs").value||"").toLowerCase();
   const list=[...(data.subcontratados||[])]
     .filter(x=>!q || [x.nome,x.telefone,x.documento,x.descricao].join(" ").toLowerCase().includes(q))
-    .sort(ordemManual);
+    .sort((a,b)=>((a.ativo===false)-(b.ativo===false)) || ordemManual(a,b));
   el.innerHTML=list.length?`<div class="grid">${list.map(x=>{
     const t=subTotais(x.id);
     const obrasDele=data.obras.filter(o=>o.subcontratado_id===x.id && !isOverhead(o));
-    return `<article class="card">
-      <h3>🤝 ${esc(x.nome)}</h3>
+    return `<article class="card ${x.ativo===false?"desativado":""}">
+      <div class="card-head"><h3>🤝 ${esc(x.nome)}</h3>${ativoSelect("subcontratados",x)}</div>
       <p>📱 ${esc(x.telefone||"Telefone não informado")}</p>
       ${x.documento?`<p>🪪 ${esc(x.documento)}</p>`:""}
       ${x.descricao?`<p>${esc(x.descricao)}</p>`:""}
@@ -1430,7 +1451,7 @@ async function openMovimentacaoForm(id=null){
     <div class="field"><label for="f_mov_sub">Subcontratado (opcional)</label>
       <select id="f_mov_sub" name="subcontratado_id">
         <option value="">Nenhum</option>
-        ${(data.subcontratados||[]).slice().sort(ordemManual).map(x=>`<option value="${x.id}" ${atual?.subcontratado_id===x.id?"selected":""}>${esc(x.nome)}</option>`).join("")}
+        ${(data.subcontratados||[]).filter(x=>x.ativo!==false||x.id===atual?.subcontratado_id).sort(ordemManual).map(x=>`<option value="${x.id}" ${atual?.subcontratado_id===x.id?"selected":""}>${esc(x.nome)}${x.ativo===false?" — desativado":""}</option>`).join("")}
       </select>
       <span class="hint">Numa saída, baixa do que falta pagar a ele nesta obra.</span></div>
     <div class="field full"><label>Comprovante — foto ou PDF (opcional)</label>
@@ -1644,8 +1665,6 @@ function openPessoaForm(id=null){
     ${field("Nome *","nome",p.nome,"text","required")}
     ${field("Função","funcao",p.funcao,"text",'placeholder="Pedreiro, ajudante, pintor…"')}
     ${field("Telefone / WhatsApp","telefone",p.telefone,"tel")}
-    <div class="field"><label class="check"><input type="checkbox" name="ativo" ${p.ativo!==false?"checked":""}> Pessoa ativa</label>
-      <span class="hint">Desmarque para tirar da agenda sem excluir o histórico.</span></div>
     <div class="field full"><label for="f_observacoes">Observações</label>
       <textarea id="f_observacoes" name="observacoes">${esc(p.observacoes||"")}</textarea></div>
   </div><div class="modal-actions">
@@ -1655,7 +1674,7 @@ function openPessoaForm(id=null){
     e.preventDefault(); const v=formData(e.target);
     try{
       const recPessoa={id:id||uid(),nome:v.nome.trim(),funcao:v.funcao.trim(),telefone:v.telefone.trim(),
-        observacoes:v.observacoes.trim(),ativo:!!v.ativo};
+        observacoes:v.observacoes.trim(),ativo:p.ativo!==false};
       if(!migrationPendingPacote && p.ordem!=null) recPessoa.ordem=p.ordem;
       await persist("pessoas",recPessoa);
       closeModal(); notice("Pessoa salva.","ok"); render();
@@ -1689,6 +1708,7 @@ function openSubForm(id=null){
       const rec={id:id||uid(),nome:v.nome.trim(),telefone:v.telefone.trim(),
         documento:v.documento.trim(),descricao:v.descricao.trim()};
       if(x.ordem!=null) rec.ordem=x.ordem;
+      if(x.ativo!==undefined) rec.ativo=x.ativo;
       await persist("subcontratados",rec);
       closeModal(); notice("Subcontratado salvo.","ok"); render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
@@ -1724,7 +1744,7 @@ function openObraForm(id=null,hooks=null){
     <div class="field" id="obraSubRow"><label for="f_subcontratado_id">Subcontratado</label>
       <select id="f_subcontratado_id" name="subcontratado_id">
         <option value="">Selecione…</option>
-        ${(data.subcontratados||[]).slice().sort(ordemManual).map(x=>`<option value="${x.id}" ${o.subcontratado_id===x.id?"selected":""}>${esc(x.nome)}</option>`).join("")}
+        ${(data.subcontratados||[]).filter(x=>x.ativo!==false||x.id===o.subcontratado_id).sort(ordemManual).map(x=>`<option value="${x.id}" ${o.subcontratado_id===x.id?"selected":""}>${esc(x.nome)}${x.ativo===false?" — desativado":""}</option>`).join("")}
       </select>
       <button class="btn small" type="button" id="obraNovoSubBtn">+ Novo subcontratado</button></div>
     <div class="field" id="obraValorSubRow"><label for="f_valor_sub">Valor a pagar ao subcontratado (US$)</label>
@@ -1809,8 +1829,8 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
   }
   const start=preset?.data_inicio||a?.data_inicio||dayIso||iso(new Date());
   const end=preset?.data_fim||a?.data_fim||dayIso||start;
-  const subjects=isSub?(data.subcontratados||[]).slice().sort(ordemManual)
-                     :data.pessoas.filter(p=>p.ativo!==false).sort(ordemManual);
+  const subjects=isSub?(data.subcontratados||[]).filter(x=>x.ativo!==false||x.id===a?.subcontratado_id).sort(ordemManual)
+                     :data.pessoas.filter(p=>p.ativo!==false||p.id===a?.pessoa_id).sort(ordemManual);
   const selSubject=preset?.subcontratado_id||preset?.pessoa_id||a?.subcontratado_id||a?.pessoa_id||pessoaId||subjects[0].id;
   const wantedObra=preset?.obra_id||obraId||a?.obra_id;
   const selObra=obrasAlocaveis.some(o=>o.id===wantedObra)?wantedObra:obrasAlocaveis[0].id;
