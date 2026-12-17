@@ -696,7 +696,7 @@ function renderBoard(){
         <button type="button" title="Descer na ordem" onclick="moverOrdem('${tabela}','${subj.id}',1)">↓</button></span></div>
         <div class="person-meta">${esc(isSub?(subj.telefone||"Subcontratado"):(subj.funcao||"Equipe"))}${!isSub&&subj.telefone?" · "+esc(subj.telefone):""}</div>
         <span class="free-days ${freeCount?"":"none"}">${freeCount?freeCount+" dia(s) livre(s)":"semana cheia"}</span>
-        <div style="margin-top:6px">${botaoWhats(tabela,subj)}</div></td>
+</td>
       ${cells}</tr>`;
   }).join("");
   $("#boardWrap").innerHTML=`<table class="board"><thead><tr><th style="position:sticky;left:0;background:#f8fafc;z-index:3">${isSub?"Subcontratado":"Pessoa"}</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
@@ -815,7 +815,6 @@ function renderPessoas(){
       <div class="card-actions">
         <button class="btn small" onclick="openPessoaForm('${p.id}')">Editar</button>
         ${p.ativo===false?"":`<button class="btn small" onclick="openAllocForm(null,'${p.id}')">Alocar em obra</button>`}
-        ${botaoWhats("pessoas",p)}
         <button class="btn small danger" onclick="deleteRecord('pessoas','${p.id}','esta pessoa e suas alocações')">Excluir</button>
       </div></article>`;
   }).join("")}</div>`
@@ -869,7 +868,6 @@ function renderSubcontratados(){
       <div class="chips">${obrasDele.length?obrasDele.map(o=>`<span class="chip">🏠 ${esc(o.nome)} · ${money(o.valor_subcontratado)}</span>`).join(""):'<span class="chip">Nenhuma obra ainda</span>'}</div>
       <div class="card-actions">
         <button class="btn small" onclick="openSubForm('${x.id}')">Editar</button>
-        ${botaoWhats("subcontratados",x)}
         <button class="btn small danger" onclick="deleteRecord('subcontratados','${x.id}','este subcontratado e suas alocações')">Excluir</button>
       </div></article>`;
   }).join("")}</div>`
@@ -1109,13 +1107,6 @@ async function copiarEscalaGrupo(){
     <button class="btn" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.querySelector('#escalaGrupoTexto').value);this.textContent='✅ Copiado'">Copiar de novo</button>
     <button class="btn primary" type="button" onclick="closeModal()">Fechar</button>
   </div>`);
-}
-function botaoWhats(tabela,rec){
-  if(rec.ativo===false) return "";
-  if(!telefoneValido(rec.telefone)){
-    return `<span class="chip" title="Edite o cadastro e complete o código do país">⚠️ WhatsApp: completar telefone</span>`;
-  }
-  return `<button class="btn small" type="button" onclick="enviarWhatsAgenda('${tabela}','${rec.id}')">📲 WhatsApp amanhã</button>`;
 }
 
 /* ---------- Persistência: Supabase ou local ---------- */
