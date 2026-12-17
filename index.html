@@ -448,10 +448,14 @@ function subTotais(subId){
 }
 function blocksOn(pessoaId, dayIso){
   return (data.bloqueios||[]).filter(b=>b.data_inicio<=dayIso && b.data_fim>=dayIso &&
-    (!b.pessoa_id || b.pessoa_id===pessoaId));
+    ((!b.pessoa_id && !b.subcontratado_id) || b.pessoa_id===pessoaId));
+}
+function blocksSubOn(subId, dayIso){
+  return (data.bloqueios||[]).filter(b=>b.data_inicio<=dayIso && b.data_fim>=dayIso &&
+    ((!b.pessoa_id && !b.subcontratado_id) || b.subcontratado_id===subId));
 }
 function globalBlocksOn(dayIso){
-  return (data.bloqueios||[]).filter(b=>!b.pessoa_id && b.data_inicio<=dayIso && b.data_fim>=dayIso);
+  return (data.bloqueios||[]).filter(b=>!b.pessoa_id && !b.subcontratado_id && b.data_inicio<=dayIso && b.data_fim>=dayIso);
 }
 function isBlocked(pessoaId, dayIso){ return blocksOn(pessoaId,dayIso).length>0; }
 function timeLabel(a){ return periodoLabel(a); }
@@ -621,7 +625,7 @@ function renderBoard(){
   $("#boardPessoasBtn").className="btn"+(isSub?"":" primary");
   $("#boardSubsBtn").className="btn"+(isSub?" primary":"");
   $("#orderByPersonBtn").style.display=boardSortDay?"":"none";
-  $("#blockDayBtn").style.display=isSub?"none":"";
+
   let subjects=(isSub ? (data.subcontratados||[]).filter(x=>x.ativo!==false)
                       : data.pessoas.filter(p=>p.ativo!==false)).sort(ordemManual);
   const allocsOf=(id,dayIso)=>isSub?allocsSubOn(id,dayIso):allocsOn(id,dayIso);
@@ -654,20 +658,20 @@ function renderBoard(){
   const head=days.map(d=>{
     const dayIso=iso(d);
     const name=d.toLocaleDateString("pt-BR",{weekday:"short"}).replace(".","");
-    const gb=isSub?[]:globalBlocksOn(dayIso);
+    const gb=globalBlocksOn(dayIso);
     return `<th class="${dayIso===todayIso?"today":""}">${esc(name)}<br><span style="font-size:16px;color:var(--text)">${fmtShort(d)}</span>${dayIso===todayIso?" · hoje":""}
       <button class="day-sort ${boardSortDay===dayIso?"active":""}" type="button" onclick="ordenarDiaPorObra('${dayIso}')" title="Ordenar as linhas pela obra deste dia">${boardSortDay===dayIso?"✓ Ordenado por obra":"Ordenar por obra"}</button>
       ${gb.map(b=>`<span class="day-block">🚫 ${esc(b.motivo||"Bloqueado")}<br><small>por ${esc(b.criado_por_email||"equipe")}</small></span>`).join("")}</th>`;
   }).join("");
   const rows=subjects.map(subj=>{
     const freeCount=days.filter(d=>allocsOf(subj.id,iso(d)).length===0 &&
-      (isSub || !isBlocked(subj.id,iso(d)))).length;
+      !(isSub?blocksSubOn(subj.id,iso(d)):blocksOn(subj.id,iso(d))).length).length;
     const cells=days.map(d=>{
       const dayIso=iso(d), list=allocsOf(subj.id,dayIso);
-      const blocks=isSub?[]:blocksOn(subj.id,dayIso);
+      const blocks=isSub?blocksSubOn(subj.id,dayIso):blocksOn(subj.id,dayIso);
       const blockHtml=blocks.map(b=>`<div class="blocked" title="Clique para editar o bloqueio" onclick="openBlockForm('${b.id}')">
           <b>🚫 ${esc(b.motivo||"Dia bloqueado")}</b>
-          <span>${b.pessoa_id?"Bloqueio de "+esc(subj.nome):"Bloqueio para todos"}</span>
+          <span>${(b.pessoa_id||b.subcontratado_id)?"Bloqueio de "+esc(subj.nome):"Bloqueio para todos"}</span>
           <span>por ${esc(b.criado_por_email||"equipe")}</span></div>`).join("");
       const presetBase=isSub?`{subcontratado_id:'${subj.id}'}`:"null";
       if(!list.length && !blocks.length){
@@ -973,8 +977,9 @@ function planoDoDia(tabela,id,diaIso){
       return `${periodoLabel(a)}: ${local}`;
     }).join("\n");
   }
-  if(tabela==="pessoas" && isBlocked(id,diaIso)){
-    const b=blocksOn(id,diaIso)[0];
+  const bloqueiosDia=tabela==="subcontratados"?blocksSubOn(id,diaIso):blocksOn(id,diaIso);
+  if(bloqueiosDia.length){
+    const b=bloqueiosDia[0];
     return `Dia bloqueado${b&&b.motivo?": "+b.motivo:""}.`;
   }
   return "Sem obra alocada (dia livre).";
@@ -2082,6 +2087,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     ${id?`<button class="btn" type="button" onclick="openAllocExceptionForm('${id}','${clickedDay}')">✂️ Alterar só um dia</button>`:""}
     ${id?`<button class="btn danger" type="button" onclick="deleteRecord('alocacoes','${id}','esta alocação').then(closeModal)">Remover alocação</button>`:""}
     <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn" type="button" id="allocBlockBtn" title="Bloqueia somente o dia selecionado para quem está na janela">🚫 Bloquear este dia</button>
     ${id?`<button class="btn" type="button" onclick="openHoraExtraForm('${id}','${clickedDay}')">⏱️ Hora extra</button>`:""}
     <button class="btn" type="button" id="allocWhatsBtn" title="Salva a alocação e abre o WhatsApp com o local">📲 WhatsApp</button>
     <button class="btn primary" type="submit">Salvar alocação</button></div></form>`);
@@ -2109,7 +2115,9 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
   const check=()=>{
     const v=formData(form);
     const clash=clashOf(v);
-    const blocked=isSub?[]:data.bloqueios.filter(b=>(!b.pessoa_id||b.pessoa_id===v.subject_id) &&
+    const blocked=data.bloqueios.filter(b=>
+      ((!b.pessoa_id && !b.subcontratado_id) ||
+       (isSub?b.subcontratado_id===v.subject_id:b.pessoa_id===v.subject_id)) &&
       overlaps(b.data_inicio,b.data_fim,v.data_inicio,v.data_fim));
     const obraSel=obra(v.obra_id);
     const naoAndamento=obraSel && obraSel.status!=="andamento" && v.obra_id!==a?.obra_id;
@@ -2129,6 +2137,10 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     $("#allocWarning").innerHTML=msg;
   };
   form.oninput=check; check();
+  $("#allocBlockBtn").onclick=()=>{
+    const v=formData(form);
+    openBlockForm(null,isSub?null:v.subject_id,v.data_inicio,isSub?v.subject_id:null);
+  };
   let enviarWhatsAoSalvar=false, janelaWhats=null;
   $("#allocWhatsBtn").onclick=()=>{
     const v=formData(form);
@@ -2447,17 +2459,18 @@ function openHoraExtraForm(id,dayIso=null){
 }
 
 /* ---------- Bloqueio de dia (holiday, folga...) ---------- */
-function openBlockForm(id=null,pessoaId=null,dayIso=null){
+function openBlockForm(id=null,pessoaId=null,dayIso=null,subId=null){
   const b=id?(data.bloqueios||[]).find(x=>x.id===id):null;
   const start=b?.data_inicio||dayIso||iso(new Date());
   const end=b?.data_fim||dayIso||start;
   openModal(`<h2>${id?"Editar bloqueio":"Bloquear dia"}</h2>
-  <p class="sub">Bloqueie um dia ou período — feriado (holiday) para todos, ou folga/falta de uma pessoa. Na agenda aparece o motivo e quem bloqueou.</p>
+  <p class="sub">Bloqueie um dia ou período — feriado (holiday) para todos, ou folga/falta de uma pessoa ou subcontratado. Na agenda aparece o motivo e quem bloqueou.</p>
   <form id="blockForm"><div class="form">
     <div class="field full"><label for="f_pessoa_id">Para quem?</label>
-      <select id="f_pessoa_id" name="pessoa_id">
-        <option value="" ${!b?.pessoa_id && !pessoaId?"selected":""}>🚫 Todos (holiday / empresa fechada)</option>
-        ${data.pessoas.filter(p=>p.ativo!==false).map(p=>`<option value="${p.id}" ${(b?.pessoa_id||pessoaId)===p.id?"selected":""}>${esc(p.nome)}${p.funcao?" — "+esc(p.funcao):""}</option>`).join("")}
+      <select id="f_pessoa_id" name="quem">
+        <option value="" ${!b?.pessoa_id && !b?.subcontratado_id && !pessoaId && !subId?"selected":""}>🚫 Todos (holiday / empresa fechada)</option>
+        ${data.pessoas.filter(p=>p.ativo!==false).map(p=>`<option value="p:${p.id}" ${(b?.pessoa_id||pessoaId)===p.id?"selected":""}>👷 ${esc(p.nome)}${p.funcao?" — "+esc(p.funcao):""}</option>`).join("")}
+        ${(data.subcontratados||[]).filter(x=>x.ativo!==false).map(x=>`<option value="s:${x.id}" ${(b?.subcontratado_id||subId)===x.id?"selected":""}>🤝 ${esc(x.nome)} (subcontratado)</option>`).join("")}
       </select></div>
     ${field("Primeiro dia *","data_inicio",start,"date","required")}
     ${field("Último dia *","data_fim",end,"date","required")}
@@ -2474,9 +2487,18 @@ function openBlockForm(id=null,pessoaId=null,dayIso=null){
     if(migrationPendingBloqueios){
       alert("Para bloquear dias, rode primeiro o arquivo supabase/atualizacao-bloqueios-e-horarios.sql no SQL Editor do Supabase."); return;
     }
+    const quem=v.quem||"";
+    const ehSub=quem.startsWith("s:");
+    if(ehSub && supabaseClient && currentUser && migrationPendingWhats){
+      alert("Para bloquear dia de subcontratado, rode de novo supabase/atualizacao-periodos-e-subcontratados.sql no SQL Editor do Supabase."); return;
+    }
     try{
-      await persist("bloqueios",{id:id||uid(),pessoa_id:v.pessoa_id||null,
-        data_inicio:v.data_inicio,data_fim:v.data_fim,motivo:v.motivo.trim()});
+      const recBloqueio={id:id||uid(),
+        pessoa_id:quem.startsWith("p:")?quem.slice(2):null,
+        data_inicio:v.data_inicio,data_fim:v.data_fim,motivo:v.motivo.trim()};
+      if(!(supabaseClient && currentUser && migrationPendingWhats))
+        recBloqueio.subcontratado_id=ehSub?quem.slice(2):null;
+      await persist("bloqueios",recBloqueio);
       closeModal(); notice("Dia bloqueado na agenda.","ok"); render();
     }catch(err){ alert("Erro ao bloquear: "+(err.message||err)); }
   };

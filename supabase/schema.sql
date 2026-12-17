@@ -1049,3 +1049,8 @@ grant select, insert on public.envios_whatsapp to authenticated;
 -- 11) Participante do grupo do WhatsApp (escala no grupo).
 alter table public.pessoas
   add column if not exists no_grupo_whatsapp boolean not null default false;
+
+-- 12) Bloqueio de dia também para subcontratado.
+alter table public.bloqueios
+  add column if not exists subcontratado_id uuid
+  references public.subcontratados(id) on delete cascade;
