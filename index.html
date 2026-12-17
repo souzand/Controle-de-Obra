@@ -346,10 +346,12 @@ data.bloqueios = data.bloqueios || [];
 data.lancamentos = data.lancamentos || [];
 data.categorias_financeiras = data.categorias_financeiras || [];
 data.subcontratados = data.subcontratados || [];
+data.envios_whatsapp = data.envios_whatsapp || [];
 let migrationPendingBloqueios = false;
 let migrationPendingFinanceiro = false;
 let migrationPendingUpload = false;
 let migrationPendingPacote = false; // períodos/subcontratados/valores
+let migrationPendingWhats = false; // registro de envios de WhatsApp
 let boardSubject = "pessoas";       // pessoas | subcontratados
 let boardSortDay = null;            // dia (iso) ordenado por obra, ou null = ordem manual
 let allocFormContext = null;      // para voltar à alocação depois de criar obra
@@ -692,7 +694,8 @@ function renderBoard(){
         <button type="button" title="Subir na ordem" onclick="moverOrdem('${tabela}','${subj.id}',-1)">↑</button>
         <button type="button" title="Descer na ordem" onclick="moverOrdem('${tabela}','${subj.id}',1)">↓</button></span></div>
         <div class="person-meta">${esc(isSub?(subj.telefone||"Subcontratado"):(subj.funcao||"Equipe"))}${!isSub&&subj.telefone?" · "+esc(subj.telefone):""}</div>
-        <span class="free-days ${freeCount?"":"none"}">${freeCount?freeCount+" dia(s) livre(s)":"semana cheia"}</span></td>
+        <span class="free-days ${freeCount?"":"none"}">${freeCount?freeCount+" dia(s) livre(s)":"semana cheia"}</span>
+        <div style="margin-top:6px">${botaoWhats(tabela,subj)}</div></td>
       ${cells}</tr>`;
   }).join("");
   $("#boardWrap").innerHTML=`<table class="board"><thead><tr><th style="position:sticky;left:0;background:#f8fafc;z-index:3">${isSub?"Subcontratado":"Pessoa"}</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
@@ -810,6 +813,7 @@ function renderPessoas(){
       <div class="card-actions">
         <button class="btn small" onclick="openPessoaForm('${p.id}')">Editar</button>
         ${p.ativo===false?"":`<button class="btn small" onclick="openAllocForm(null,'${p.id}')">Alocar em obra</button>`}
+        ${botaoWhats("pessoas",p)}
         <button class="btn small danger" onclick="deleteRecord('pessoas','${p.id}','esta pessoa e suas alocações')">Excluir</button>
       </div></article>`;
   }).join("")}</div>`
@@ -863,6 +867,7 @@ function renderSubcontratados(){
       <div class="chips">${obrasDele.length?obrasDele.map(o=>`<span class="chip">🏠 ${esc(o.nome)} · ${money(o.valor_subcontratado)}</span>`).join(""):'<span class="chip">Nenhuma obra ainda</span>'}</div>
       <div class="card-actions">
         <button class="btn small" onclick="openSubForm('${x.id}')">Editar</button>
+        ${botaoWhats("subcontratados",x)}
         <button class="btn small danger" onclick="deleteRecord('subcontratados','${x.id}','este subcontratado e suas alocações')">Excluir</button>
       </div></article>`;
   }).join("")}</div>`
@@ -906,6 +911,155 @@ function renderPrazos(){
   :`<div class="empty"><h3>Nenhuma obra cadastrada</h3><p>Cadastre uma obra para acompanhar o prazo dela aqui.</p></div>`;
 }
 
+
+/* ---------- WhatsApp: agenda do dia seguinte ---------- */
+const PAISES=[
+  ["1","🇺🇸 EUA / Canadá"],["55","🇧🇷 Brasil"],["351","🇵🇹 Portugal"],["34","🇪🇸 Espanha"],
+  ["44","🇬🇧 Reino Unido"],["33","🇫🇷 França"],["49","🇩🇪 Alemanha"],["39","🇮🇹 Itália"],
+  ["52","🇲🇽 México"],["54","🇦🇷 Argentina"],["56","🇨🇱 Chile"],["57","🇨🇴 Colômbia"],
+  ["51","🇵🇪 Peru"],["598","🇺🇾 Uruguai"],["595","🇵🇾 Paraguai"],["591","🇧🇴 Bolívia"],
+  ["593","🇪🇨 Equador"],["58","🇻🇪 Venezuela"],["502","🇬🇹 Guatemala"],["506","🇨🇷 Costa Rica"],
+  ["507","🇵🇦 Panamá"],["809","🇩🇴 Rep. Dominicana"],["53","🇨🇺 Cuba"],["353","🇮🇪 Irlanda"],
+  ["31","🇳🇱 Holanda"],["32","🇧🇪 Bélgica"],["41","🇨🇭 Suíça"],["43","🇦🇹 Áustria"],
+  ["46","🇸🇪 Suécia"],["47","🇳🇴 Noruega"],["45","🇩🇰 Dinamarca"],["358","🇫🇮 Finlândia"],
+  ["48","🇵🇱 Polônia"],["420","🇨🇿 Tchéquia"],["36","🇭🇺 Hungria"],["30","🇬🇷 Grécia"],
+  ["90","🇹🇷 Turquia"],["971","🇦🇪 Emirados Árabes"],["972","🇮🇱 Israel"],["966","🇸🇦 Arábia Saudita"],
+  ["81","🇯🇵 Japão"],["82","🇰🇷 Coreia do Sul"],["86","🇨🇳 China"],["91","🇮🇳 Índia"],
+  ["66","🇹🇭 Tailândia"],["84","🇻🇳 Vietnã"],["63","🇵🇭 Filipinas"],["62","🇮🇩 Indonésia"],
+  ["60","🇲🇾 Malásia"],["65","🇸🇬 Singapura"],["61","🇦🇺 Austrália"],["64","🇳🇿 Nova Zelândia"],
+  ["27","🇿🇦 África do Sul"],["244","🇦🇴 Angola"],["258","🇲🇿 Moçambique"],["238","🇨🇻 Cabo Verde"]
+];
+function telefoneDigitos(tel){ return String(tel||"").replace(/\D/g,""); }
+function telefoneValido(tel){
+  const t=String(tel||"").trim();
+  return t.startsWith("+") && /^[1-9]\d{7,14}$/.test(telefoneDigitos(t));
+}
+function separarTelefone(tel){
+  const t=String(tel||"").trim();
+  if(t.startsWith("+")){
+    const digitos=telefoneDigitos(t);
+    const pais=[...PAISES].sort((a,b)=>b[0].length-a[0].length).find(([ddi])=>digitos.startsWith(ddi));
+    if(pais) return {ddi:pais[0],numero:digitos.slice(pais[0].length)};
+    return {ddi:"1",numero:digitos};
+  }
+  return {ddi:"1",numero:telefoneDigitos(t)};
+}
+function campoTelefone(tel){
+  const {ddi,numero}=separarTelefone(tel);
+  return `<div class="field"><label>Telefone / WhatsApp</label>
+    <div style="display:flex;gap:8px">
+      <select name="telefone_ddi" aria-label="Código do país" style="flex:0 0 150px">
+        ${PAISES.map(([c,n])=>`<option value="${c}" ${c===ddi?"selected":""}>+${c} ${n}</option>`).join("")}
+      </select>
+      <input name="telefone_numero" type="tel" value="${esc(numero)}" placeholder="número com DDD/área" style="flex:1">
+    </div>
+    <span class="hint">Escolha o país e digite só o número (com código de área). Fica guardado no formato internacional, pronto para o WhatsApp.</span></div>`;
+}
+function montarTelefone(v){
+  const numero=telefoneDigitos(v.telefone_numero);
+  if(!numero) return "";
+  const completo="+"+v.telefone_ddi+numero;
+  if(!telefoneValido(completo)){
+    throw new Error("Telefone incompleto: confira o código do país e o número (com código de área). Exemplo EUA: +1 617 555 0123.");
+  }
+  return completo;
+}
+function planoDoDia(tabela,id,diaIso){
+  const allocs=tabela==="subcontratados"?allocsSubOn(id,diaIso):allocsOn(id,diaIso);
+  if(allocs.length){
+    return allocs.map(a=>{
+      const o=obra(a.obra_id);
+      return `${periodoLabel(a)}: ${o?o.nome:"obra"}${o&&(o.endereco||o.cidade)?" — 📍 "+[o.endereco,o.cidade].filter(Boolean).join(", "):""}`;
+    }).join("\n");
+  }
+  if(tabela==="pessoas" && isBlocked(id,diaIso)){
+    const b=blocksOn(id,diaIso)[0];
+    return `Dia bloqueado${b&&b.motivo?": "+b.motivo:""}.`;
+  }
+  return "Sem obra alocada (dia livre).";
+}
+function rotuloDia(diaIso){
+  const d=parseDate(diaIso);
+  const nome=d?d.toLocaleDateString("pt-BR",{weekday:"long"}):"";
+  return `${nome} (${fmt(diaIso)})`;
+}
+function primeiroNome(nome){ return String(nome||"").trim().split(/\s+/)[0]||""; }
+async function registrarEnvioWhats(tabela,id,diaIso,resumo){
+  const rec={id:uid(),
+    pessoa_id:tabela==="pessoas"?id:null,
+    subcontratado_id:tabela==="subcontratados"?id:null,
+    data_alvo:diaIso,resumo,
+    enviado_por_email:currentUser?.email||null};
+  if(supabaseClient && currentUser && migrationPendingWhats) return;
+  try{ await persist("envios_whatsapp",rec); }
+  catch(e){ console.error("Não registrou o envio de WhatsApp:",e); }
+}
+async function enviarWhatsAgenda(tabela,id){
+  const rec=data[tabela].find(x=>x.id===id); if(!rec) return;
+  if(!telefoneValido(rec.telefone)){
+    alert(`O telefone de ${rec.nome} ainda não está no formato internacional. Edite o cadastro, escolha o código do país e confira o número — aí o botão libera.`);
+    return;
+  }
+  const amanha=iso(addDays(new Date(),1));
+  const plano=planoDoDia(tabela,id,amanha);
+  const texto=`Olá, ${primeiroNome(rec.nome)}! 👋\nAmanhã, ${rotuloDia(amanha)}, seu local de trabalho:\n${plano}`;
+  window.open(`https://wa.me/${telefoneDigitos(rec.telefone)}?text=${encodeURIComponent(texto)}`,"_blank");
+  await registrarEnvioWhats(tabela,id,amanha,plano);
+  notice(`WhatsApp aberto para <strong>${esc(rec.nome)}</strong> com a agenda de amanhã. É só tocar em enviar lá.`,"ok");
+}
+function ultimoEnvioWhats(tabela,id,diaIso){
+  return (data.envios_whatsapp||[])
+    .filter(e=>e.data_alvo===diaIso && (tabela==="pessoas"?e.pessoa_id===id:e.subcontratado_id===id))
+    .sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||"")))[0]||null;
+}
+// Depois de alterar alocações, se a pessoa já foi avisada daquele dia e o
+// plano mudou, pergunta se quer enviar a alteração pelo WhatsApp.
+const filaWhats=new Map(); let filaWhatsTimer=null;
+function agendarVerificacaoWhats(allocs){
+  for(const a of allocs||[]){
+    if(!a) continue;
+    const tabela=a.subcontratado_id?"subcontratados":"pessoas";
+    const id=a.subcontratado_id||a.pessoa_id;
+    if(!id||!a.data_inicio||!a.data_fim) continue;
+    let dia=a.data_inicio; let guarda=0;
+    while(dia<=a.data_fim && guarda++<62){
+      if(dia>=iso(new Date())) filaWhats.set(`${tabela}|${id}|${dia}`,{tabela,id,dia});
+      dia=addDaysIso(dia,1);
+    }
+  }
+  clearTimeout(filaWhatsTimer);
+  filaWhatsTimer=setTimeout(verificarAlteracoesWhats,900);
+}
+async function verificarAlteracoesWhats(){
+  const itens=[...filaWhats.values()]; filaWhats.clear();
+  for(const {tabela,id,dia} of itens){
+    const envio=ultimoEnvioWhats(tabela,id,dia);
+    if(!envio) continue; // nunca avisado: primeiro envio é só pelo botão
+    const planoNovo=planoDoDia(tabela,id,dia);
+    if(planoNovo===envio.resumo) continue;
+    const chave=`whats_perguntado_${tabela}_${id}_${dia}_${planoNovo}`;
+    if(localStorage.getItem(chave)) continue;
+    localStorage.setItem(chave,"1");
+    const rec=data[tabela].find(x=>x.id===id); if(!rec) continue;
+    const quando=dia===iso(addDays(new Date(),1))?"amanhã":rotuloDia(dia);
+    if(!confirm(`${rec.nome} já foi avisado(a) sobre ${quando} e o local mudou.\n\nAntes:\n${envio.resumo}\n\nAgora:\n${planoNovo}\n\nDeseja enviar essa alteração pelo WhatsApp?`)) continue;
+    if(!telefoneValido(rec.telefone)){
+      alert(`O telefone de ${rec.nome} não está no formato internacional. Edite o cadastro e use o botão de WhatsApp.`);
+      continue;
+    }
+    const texto=`Olá, ${primeiroNome(rec.nome)}! ⚠️ Alteração para ${quando} (${fmt(dia)}):\n${planoNovo}\n\n(Antes era:\n${envio.resumo})`;
+    window.open(`https://wa.me/${telefoneDigitos(rec.telefone)}?text=${encodeURIComponent(texto)}`,"_blank");
+    await registrarEnvioWhats(tabela,id,dia,planoNovo);
+  }
+}
+function botaoWhats(tabela,rec){
+  if(rec.ativo===false) return "";
+  if(!telefoneValido(rec.telefone)){
+    return `<span class="chip" title="Edite o cadastro e complete o código do país">⚠️ WhatsApp: completar telefone</span>`;
+  }
+  return `<button class="btn small" type="button" onclick="enviarWhatsAgenda('${tabela}','${rec.id}')">📲 WhatsApp amanhã</button>`;
+}
+
 /* ---------- Persistência: Supabase ou local ---------- */
 async function loadFromSupabase(){
   // Aceita convite pendente para o meu e-mail (liga o acesso à minha conta)
@@ -923,7 +1077,7 @@ async function loadFromSupabase(){
   const mine=members.find(x=>x.member_user_id===currentUser.id && x.owner_id!==currentUser.id);
   workspaceOwnerId=mine ? mine.owner_id : currentUser.id;
   myRole=mine ? mine.papel : "dono";
-  const [p,o,a,b,l,c,u,sub]=await Promise.all([
+  const [p,o,a,b,l,c,u,sub,env]=await Promise.all([
     supabaseClient.from("pessoas").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
     supabaseClient.from("obras").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
     supabaseClient.from("alocacoes").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
@@ -931,7 +1085,8 @@ async function loadFromSupabase(){
     supabaseClient.from("lancamentos").select("*").eq("owner_id",workspaceOwnerId).order("data",{ascending:false}),
     supabaseClient.from("categorias_financeiras").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
     supabaseClient.from("lancamentos").select("arquivo_path").limit(1),
-    supabaseClient.from("subcontratados").select("*").eq("owner_id",workspaceOwnerId).order("nome")
+    supabaseClient.from("subcontratados").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
+    supabaseClient.from("envios_whatsapp").select("*").eq("owner_id",workspaceOwnerId).order("created_at",{ascending:false}).limit(500)
   ]);
   const err=p.error||o.error||a.error;
   if(err) throw err;
@@ -939,16 +1094,19 @@ async function loadFromSupabase(){
   migrationPendingFinanceiro=!!(l.error||c.error);
   migrationPendingUpload=!!u.error;
   migrationPendingPacote=!!sub.error;
+  migrationPendingWhats=!!env.error;
   data={pessoas:p.data||[],obras:o.data||[],alocacoes:a.data||[],
     bloqueios:b.error?[]:(b.data||[]),
     lancamentos:l.error?[]:(l.data||[]),
     categorias_financeiras:c.error?[]:(c.data||[]),
-    subcontratados:sub.error?[]:(sub.data||[])};
+    subcontratados:sub.error?[]:(sub.data||[]),
+    envios_whatsapp:env.error?[]:(env.data||[])};
   const warnings=[];
   if(b.error) warnings.push("para usar <strong>bloqueio de dia</strong> e <strong>períodos na alocação</strong>, rode <code>supabase/atualizacao-bloqueios-e-horarios.sql</code>");
   if(l.error||c.error) warnings.push("para usar a <strong>Movimentação</strong> e a <strong>hora extra</strong>, rode <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code>");
   else if(migrationPendingUpload) warnings.push("para anexar <strong>foto/PDF</strong> nos lançamentos, rode <code>supabase/atualizacao-upload-lancamentos.sql</code>");
   if(sub.error) warnings.push("para usar <strong>períodos, subcontratados e valores</strong>, rode <code>supabase/atualizacao-periodos-e-subcontratados.sql</code>");
+  else if(env.error) warnings.push("para o <strong>WhatsApp lembrar quem já foi avisado</strong> (e perguntar ao alterar o local), rode de novo <code>supabase/atualizacao-periodos-e-subcontratados.sql</code>");
   if(warnings.length){
     notice("⚠️ Falta ativar no banco: "+warnings.join("; ")+" no SQL Editor do Supabase e recarregue a página.","err");
   }
@@ -962,6 +1120,8 @@ async function loadHistorico(){
 }
 function canEdit(){ return myRole!=="leitor"; }
 async function persist(table, record){
+  const anteriorAloc=table==="alocacoes"
+    ? data.alocacoes.find(r=>r.id===record.id) : null;
   if(supabaseClient && !currentUser){
     throw new Error("Faça login primeiro (botão Entrar no aviso no topo) para salvar no Supabase.");
   }
@@ -977,13 +1137,18 @@ async function persist(table, record){
     const i=data[table].findIndex(r=>r.id===saved.id);
     if(i>=0) data[table][i]=saved; else data[table].push(saved);
     await loadHistorico();
+    if(table==="alocacoes") agendarVerificacaoWhats([anteriorAloc,saved]);
     return saved;
   }
   const i=data[table].findIndex(r=>r.id===record.id);
   if(i>=0) data[table][i]=record; else data[table].push(record);
-  saveLocal(); return record;
+  saveLocal();
+  if(table==="alocacoes") agendarVerificacaoWhats([anteriorAloc,record]);
+  return record;
 }
 async function removeRecord(table,id){
+  const removidaAloc=table==="alocacoes"
+    ? data.alocacoes.find(r=>r.id===id) : null;
   // Excluir uma obra apaga também os arquivos dos lançamentos dela.
   const arquivosObra=table==="obras"
     ? (data.lancamentos||[]).filter(l=>l.obra_id===id && l.arquivo_path).map(l=>l.arquivo_path)
@@ -1009,6 +1174,7 @@ async function removeRecord(table,id){
   if(table==="obras") data.lancamentos=(data.lancamentos||[]).filter(l=>l.obra_id!==id);
   if(!supabaseClient || !currentUser) saveLocal();
   else await loadHistorico();
+  if(removidaAloc) agendarVerificacaoWhats([removidaAloc]);
 }
 async function deleteRecord(table,id,label){
   if(supabaseClient && !currentUser){ alert("Faça login primeiro para alterar os dados do Supabase."); return; }
@@ -1664,7 +1830,7 @@ function openPessoaForm(id=null){
   <form id="pessoaForm"><div class="form">
     ${field("Nome *","nome",p.nome,"text","required")}
     ${field("Função","funcao",p.funcao,"text",'placeholder="Pedreiro, ajudante, pintor…"')}
-    ${field("Telefone / WhatsApp","telefone",p.telefone,"tel")}
+    ${campoTelefone(p.telefone)}
     <div class="field full"><label for="f_observacoes">Observações</label>
       <textarea id="f_observacoes" name="observacoes">${esc(p.observacoes||"")}</textarea></div>
   </div><div class="modal-actions">
@@ -1673,7 +1839,7 @@ function openPessoaForm(id=null){
   $("#pessoaForm").onsubmit=async e=>{
     e.preventDefault(); const v=formData(e.target);
     try{
-      const recPessoa={id:id||uid(),nome:v.nome.trim(),funcao:v.funcao.trim(),telefone:v.telefone.trim(),
+      const recPessoa={id:id||uid(),nome:v.nome.trim(),funcao:v.funcao.trim(),telefone:montarTelefone(v),
         observacoes:v.observacoes.trim(),ativo:p.ativo!==false};
       if(!migrationPendingPacote && p.ordem!=null) recPessoa.ordem=p.ordem;
       await persist("pessoas",recPessoa);
@@ -1694,7 +1860,7 @@ function openSubForm(id=null){
   <p class="sub">Empresa ou pessoa contratada para fazer o trabalho. O valor a pagar você informa ao adicioná-lo a uma obra; total, pago e restante somam sozinhos.</p>
   <form id="subForm"><div class="form">
     ${field("Nome *","nome",x.nome,"text","required")}
-    ${field("Telefone / WhatsApp","telefone",x.telefone,"tel")}
+    ${campoTelefone(x.telefone)}
     ${field("Documento","documento",x.documento,"text",'placeholder="EIN, SSN, licença…"')}
     <div class="field full"><label for="f_descricao">Descrição</label>
       <textarea id="f_descricao" name="descricao" placeholder="O que ele faz, especialidade, observações…">${esc(x.descricao||"")}</textarea></div>
@@ -1705,7 +1871,7 @@ function openSubForm(id=null){
   $("#subForm").onsubmit=async e=>{
     e.preventDefault(); const v=formData(e.target);
     try{
-      const rec={id:id||uid(),nome:v.nome.trim(),telefone:v.telefone.trim(),
+      const rec={id:id||uid(),nome:v.nome.trim(),telefone:montarTelefone(v),
         documento:v.documento.trim(),descricao:v.descricao.trim()};
       if(x.ordem!=null) rec.ordem=x.ordem;
       if(x.ativo!==undefined) rec.ativo=x.ativo;

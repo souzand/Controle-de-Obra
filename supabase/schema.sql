@@ -1022,3 +1022,26 @@ create trigger lancamentos_validar_obra
 -- 9) Subcontratado ativo/desativado (desativado sai da Semana).
 alter table public.subcontratados
   add column if not exists ativo boolean not null default true;
+
+-- 10) Registro de envios de WhatsApp (agenda do dia seguinte).
+-- Guarda quem já foi avisado de cada dia, para perguntar se quer enviar
+-- a alteração quando o local muda depois do aviso.
+create table if not exists public.envios_whatsapp (
+  id uuid primary key,
+  owner_id uuid not null references auth.users(id) on delete cascade,
+  pessoa_id uuid references public.pessoas(id) on delete cascade,
+  subcontratado_id uuid references public.subcontratados(id) on delete cascade,
+  data_alvo date not null,
+  resumo text not null,
+  enviado_por_email text,
+  created_at timestamptz not null default now(),
+  check ((pessoa_id is null) <> (subcontratado_id is null))
+);
+alter table public.envios_whatsapp enable row level security;
+drop policy if exists "equipe ve envios whatsapp" on public.envios_whatsapp;
+create policy "equipe ve envios whatsapp" on public.envios_whatsapp
+  for select to authenticated using (public.pode_acessar_dados(owner_id));
+drop policy if exists "equipe registra envios whatsapp" on public.envios_whatsapp;
+create policy "equipe registra envios whatsapp" on public.envios_whatsapp
+  for insert to authenticated with check (public.pode_editar_dados(owner_id));
+grant select, insert on public.envios_whatsapp to authenticated;
