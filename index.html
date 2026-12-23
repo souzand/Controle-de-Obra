@@ -175,6 +175,7 @@
     <button class="tab" data-view="movimentacao" type="button">💰 Movimentação</button>
     <button class="tab" data-view="cashflow" type="button">🏦 Conta Cash Flow</button>
     <button class="tab" data-view="relatorios" type="button">📊 Relatórios</button>
+    <button class="tab" data-view="ponto" type="button">🕐 Registro de Ponto</button>
     <button class="tab" data-view="equipe" type="button">🔑 Acesso da equipe</button>
     <button class="tab" data-view="historico" type="button">🕘 Histórico</button>
   </nav>
@@ -325,6 +326,20 @@
         <button class="btn" id="relLimpar" type="button">Ano atual</button>
       </div>
       <div id="relatoriosList"></div>
+    </div>
+  </section>
+
+  <section id="view-ponto" style="display:none">
+    <div class="panel">
+      <div class="panel-head">
+        <div><h2>Registro de Ponto</h2>
+        <p>Conferir e corrigir os pontos dos funcionários. O aplicativo do funcionário não muda.</p></div>
+        <div class="spacer"></div>
+        <input type="date" id="pontoData">
+        <button class="btn" id="pontoSyncBtn" type="button">🔄 Sincronizar locais e encaixes</button>
+        <button class="btn primary" id="pontoReloadBtn" type="button">Atualizar</button>
+      </div>
+      <div id="pontoList"></div>
     </div>
   </section>
 
@@ -593,6 +608,10 @@ function bindEvents(){
   $("#exportExcelBtn").onclick=exportWeekExcel;
   $("#inviteBtn").onclick=openInviteForm;
   $("#ajudaBtn").onclick=openAjuda;
+  $("#pontoData").value=iso(new Date());
+  $("#pontoData").onchange=()=>carregarPontos();
+  $("#pontoReloadBtn").onclick=()=>carregarPontos(true);
+  $("#pontoSyncBtn").onclick=()=>sincronizarPonto(true);
   $("#fechadoresBtn").onclick=()=>{
     const el=$("#fechadoresList");
     const mostrar=el.style.display==="none";
@@ -640,7 +659,7 @@ function bindEvents(){
 
 function render(){
   $$(".tab").forEach(t=>t.classList.toggle("active",t.dataset.view===view));
-  ["semana","obras","pessoas","subcontratados","prazos","movimentacao","cashflow","relatorios","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
+  ["semana","obras","pessoas","subcontratados","prazos","movimentacao","cashflow","relatorios","ponto","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
   const badge=$("#modeBadge");
   if(supabaseClient && currentUser){
     badge.innerHTML=`<span class="dot on"></span><span>Conectado · ${esc(currentUser.email||"")} · ${esc(myRole)}</span>`;
@@ -652,7 +671,7 @@ function render(){
     badge.innerHTML=`<span class="dot"></span><span>Sem conexão com o banco de dados</span>`;
     $("#logoutBtn").style.display="none";
   }
-  renderStats(); renderBoard(); renderObras(); renderPessoas(); renderSubcontratados(); renderPrazos(); renderMovimentacao(); renderCashFlow(); renderRelatorios(); renderEquipe(); renderHistorico();
+  renderStats(); renderBoard(); renderObras(); renderPessoas(); renderSubcontratados(); renderPrazos(); renderMovimentacao(); renderCashFlow(); renderRelatorios(); renderPonto(); renderEquipe(); renderHistorico();
 }
 
 function renderStats(){
@@ -1612,6 +1631,174 @@ function openAjuda(){
   <p><strong>🔑 Acesso da equipe</strong> — convide por e-mail ou cadastre com senha temporária. Papéis: dono, admin, editor e leitor. Tudo fica registrado no Histórico.</p>
   </div>
   <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
+}
+
+/* ---------- Registro de Ponto (integração) ---------- */
+const PONTO_CONFIG={url:"https://fzrgdnjmwrqjcsysqknm.supabase.co",
+  anonKey:"sb_publishable_1qXWsY91WEVsXQ_0xWIo5g_WiCAbCMF"};
+let pontoClient=null, pontoUser=null, pontosCache=[], pontoCarregando=false;
+function clientePonto(){
+  if(!pontoClient) pontoClient=window.supabase.createClient(PONTO_CONFIG.url,PONTO_CONFIG.anonKey,
+    {auth:{storageKey:"controle-obra-ponto-auth",detectSessionInUrl:true}});
+  return pontoClient;
+}
+async function entrarPonto(){
+  const {error}=await clientePonto().auth.signInWithOAuth({provider:"google",
+    options:{redirectTo:location.href.split("#")[0]}});
+  if(error) alert("Erro no login do ponto: "+error.message);
+}
+function pessoaPorEmailPonto(email){
+  return data.pessoas.find(p=>(p.email_ponto||"").toLowerCase()===(email||"").toLowerCase());
+}
+function enderecoObra(o){ return o?((o.endereco||"")+(o.cidade?", "+o.cidade:"")).trim():""; }
+async function sincronizarPonto(avisar){
+  if(!pontoUser) return;
+  try{
+    // Locais = endereços das obras em andamento (+ Overhead fora)
+    const enderecos=[...new Set(data.obras.filter(o=>!isOverhead(o)&&o.status==="andamento")
+      .map(enderecoObra).filter(Boolean))];
+    const {data:locais,error:errLocais}=await clientePonto().from("locais").select("nome");
+    if(errLocais) throw errLocais;
+    const existentes=new Set((locais||[]).map(l=>l.nome.toLowerCase()));
+    for(const nome of enderecos){
+      if(!existentes.has(nome.toLowerCase())){
+        const {error}=await clientePonto().from("locais").insert({nome});
+        if(error && !/duplicate|unique/i.test(error.message||"")) throw error;
+      }
+    }
+    // Encaixes dos próximos 14 dias para pré-selecionar o local no app do ponto
+    const hoje=iso(new Date()), limite=addDaysIso(hoje,14);
+    const {error:errDel}=await clientePonto().from("alocacoes_dia")
+      .delete().gte("data",hoje);
+    if(errDel) throw errDel;
+    const linhas=[];
+    for(const a of data.alocacoes){
+      if(!a.pessoa_id||a.data_fim<hoje||a.data_inicio>limite) continue;
+      const pessoaAloc=pessoa(a.pessoa_id);
+      if(!pessoaAloc?.email_ponto) continue;
+      const end=enderecoObra(obra(a.obra_id)); if(!end) continue;
+      let dia=a.data_inicio<hoje?hoje:a.data_inicio;
+      const fim=a.data_fim>limite?limite:a.data_fim;
+      while(dia<=fim){
+        linhas.push({id:uid(),email_funcionario:pessoaAloc.email_ponto.toLowerCase(),
+          data:dia,endereco:end});
+        dia=addDaysIso(dia,1);
+      }
+    }
+    if(linhas.length){
+      const {error}=await clientePonto().from("alocacoes_dia").insert(linhas);
+      if(error) throw error;
+    }
+    if(avisar) notice(`🔄 Ponto sincronizado: ${enderecos.length} local(is) de obra em andamento e ${linhas.length} encaixe(s) dos próximos 14 dias.`,"ok");
+  }catch(err){
+    if(avisar) notice("⚠️ Não consegui sincronizar com o Registro de Ponto: "+esc(err.message||err)+
+      " — confira se rodou o SQL de integração no Supabase do ponto.","err");
+    console.error(err);
+  }
+}
+async function carregarPontos(forcar){
+  const el=$("#pontoList"); if(!el||pontoCarregando) return;
+  pontoCarregando=true;
+  try{
+    const {data:sessionData}=await clientePonto().auth.getSession();
+    pontoUser=sessionData.session?.user||null;
+    if(!pontoUser){ renderPonto(); return; }
+    const dia=$("#pontoData")?.value||iso(new Date());
+    const inicio=new Date(dia+"T00:00:00"), fim=new Date(inicio); fim.setDate(fim.getDate()+1);
+    const {data:regs,error}=await clientePonto().from("registros_ponto").select("*")
+      .gte("data_hora",inicio.toISOString()).lt("data_hora",fim.toISOString())
+      .order("data_hora",{ascending:true});
+    if(error) throw error;
+    pontosCache=regs||[];
+    if(forcar) await sincronizarPonto(false);
+  }catch(err){
+    el.innerHTML=`<div class="empty"><h3>Não consegui ler os pontos</h3>
+      <p>${esc(err.message||err)}</p>
+      <p>Confira se rodou <code>atualizacao-integracao-controle-obra.sql</code> no Supabase do <strong>Registro de Ponto</strong>.</p></div>`;
+    pontoCarregando=false; return;
+  }
+  pontoCarregando=false;
+  renderPonto();
+}
+function renderPonto(){
+  const el=$("#pontoList"); if(!el) return;
+  if(view!=="ponto") return;
+  if(!pontoUser){
+    el.innerHTML=`<div class="empty"><h3>Entre para ver os pontos</h3>
+      <p>Use o mesmo Google do Registro de Ponto (souzand92@gmail.com).</p>
+      <button class="btn primary" type="button" onclick="entrarPonto()">Entrar com Google</button></div>`;
+    if(!pontoCarregando) carregarPontos();
+    return;
+  }
+  const dia=$("#pontoData")?.value||iso(new Date());
+  const porEmail=new Map();
+  for(const r of pontosCache){
+    if(!porEmail.has(r.email_funcionario)) porEmail.set(r.email_funcionario,[]);
+    porEmail.get(r.email_funcionario).push(r);
+  }
+  const deveriam=data.pessoas.filter(p=>p.precisa_ponto&&p.ativo!==false);
+  const faltaram=deveriam.filter(p=>{
+    const regs=porEmail.get((p.email_ponto||"").toLowerCase())||[];
+    return !regs.some(r=>r.tipo==="Entrada");
+  });
+  el.innerHTML=`
+  ${faltaram.length?`<div class="relatorio" style="margin:14px 16px 0">
+    <p>⚠️ <strong>Sem entrada em ${fmt(dia)}:</strong> ${faltaram.map(p=>esc(p.nome)).join(", ")}</p></div>`:""}
+  <div class="relatorio" style="margin:14px 16px 16px">
+    <p style="font-size:15px"><strong>🕐 Pontos de ${fmt(dia)}</strong>
+    <span class="hint">(${pontosCache.length} registro(s) · logado no ponto como ${esc(pontoUser.email||"")})</span></p>
+    ${pontosCache.length?pontosCache.map(r=>{
+      const p=pessoaPorEmailPonto(r.email_funcionario);
+      const encaixes=p?allocsOn(p.id,dia):[];
+      const enderecosEncaixe=encaixes.map(a=>enderecoObra(obra(a.obra_id))).filter(Boolean);
+      const divergente=p&&enderecosEncaixe.length&&
+        !enderecosEncaixe.some(e=>e.toLowerCase()===String(r.local_trabalho||"").toLowerCase());
+      const hora=new Date(r.data_hora).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
+      return `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
+        <div style="flex:1;min-width:240px">
+          <strong>${esc(p?p.nome:r.email_funcionario)}</strong> · ${esc(r.tipo)} às ${hora}
+          <small style="display:block">📍 ${esc(r.local_trabalho||"")}${divergente?` · ⚠️ <strong>fora do encaixe</strong> (encaixado em ${esc(enderecosEncaixe.join(" / "))})`:""}</small>
+        </div>
+        <button class="btn small" type="button" onclick="openCorrigirPonto('${r.id}')">Corrigir</button>
+        <button class="btn small danger" type="button" onclick="apagarPonto('${r.id}')">Apagar</button>
+      </div>`;
+    }).join(""):'<p class="hint">Nenhum ponto neste dia.</p>'}
+  </div>`;
+}
+function openCorrigirPonto(id){
+  const r=pontosCache.find(x=>String(x.id)===String(id)); if(!r) return;
+  const local=new Date(r.data_hora);
+  const valorLocal=new Date(local.getTime()-local.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  openModal(`<h2>Corrigir ponto</h2>
+  <p class="sub">${esc(r.email_funcionario)} · ${esc(r.tipo)}</p>
+  <form id="pontoForm"><div class="form">
+    <div class="field"><label>Tipo</label><select name="tipo">
+      <option ${r.tipo==="Entrada"?"selected":""}>Entrada</option>
+      <option ${r.tipo==="Saída"?"selected":""}>Saída</option></select></div>
+    ${field("Data e hora","data_hora",valorLocal,"datetime-local","required")}
+    <div class="field full"><label>Local</label>
+      <input name="local_trabalho" value="${esc(r.local_trabalho||"")}" required></div>
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">Salvar correção</button></div></form>`);
+  $("#pontoForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    try{
+      const {error}=await clientePonto().from("registros_ponto")
+        .update({tipo:v.tipo,data_hora:new Date(v.data_hora).toISOString(),
+          local_trabalho:v.local_trabalho.trim()}).eq("id",r.id);
+      if(error) throw error;
+      closeModal(); notice("✔ Ponto corrigido.","ok"); carregarPontos();
+    }catch(err){ alert("Erro: "+(err.message||err)); }
+  };
+}
+async function apagarPonto(id){
+  if(!confirm("Apagar este registro de ponto?")) return;
+  try{
+    const {error}=await clientePonto().from("registros_ponto").delete().eq("id",id);
+    if(error) throw error;
+    notice("Ponto apagado.","ok"); carregarPontos();
+  }catch(err){ alert("Erro: "+(err.message||err)); }
 }
 
 function renderEquipe(){
