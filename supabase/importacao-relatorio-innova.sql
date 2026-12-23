@@ -497,77 +497,77 @@ begin
   if not exists (select 1 from public.subcontratados where owner_id=v_owner and lower(nome) like 'gilsinho%') then
     insert into public.subcontratados(id,owner_id,nome) values(gen_random_uuid(),v_owner,'Gilsinho GAS');
   end if;
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Alimentação' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Alimentação' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Alimentação'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Aluguel (warehouse)' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Aluguel (warehouse)' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Aluguel (warehouse)'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Anteriores - Entrada/Despesa' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Anteriores - Entrada/Despesa' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Anteriores - Entrada/Despesa'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Combustível' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Combustível' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Combustível'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Comissão' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Comissão' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Comissão'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Custos administrativos' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Custos administrativos' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Custos administrativos'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Despesas gerais do negócio' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Despesas gerais do negócio' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Despesas gerais do negócio'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Drywall' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Drywall' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Drywall'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Eventos Internos' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Eventos Internos' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Eventos Internos'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Ferramentas' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Ferramentas' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Ferramentas'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'IA e Aplicativos' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','IA e Aplicativos' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('IA e Aplicativos'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Juros' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Juros' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Juros'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Licenças e Taxas' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Licenças e Taxas' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Licenças e Taxas'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Marketing' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Marketing' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Marketing'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Materiais' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Materiais' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Materiais'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Mão de Obra' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Mão de Obra' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Mão de Obra'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Outros' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Outros' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Outros'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Receita do Trabalho' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Receita do Trabalho' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Receita do Trabalho'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Runner' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Runner' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Runner'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Salário dono' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Salário dono' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Salário dono'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Seguro - Exceto mão de obra' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Seguro - Exceto mão de obra' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Seguro - Exceto mão de obra'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'SubContratados' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','SubContratados' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('SubContratados'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Transferência' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Transferência' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Transferência'));
-  insert into public.categorias_financeiras(id,owner_id,nome)
-    select gen_random_uuid(),v_owner,'Troca de Óleo' where not exists
+  insert into public.categorias_financeiras(id,owner_id,tipo,nome)
+    select gen_random_uuid(),v_owner,'saida','Troca de Óleo' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Troca de Óleo'));
   insert into public.contas_bancarias(id,owner_id,nome,saldo_inicial) values(gen_random_uuid(),v_owner,'Cash',0);
   insert into public.contas_bancarias(id,owner_id,nome,saldo_inicial) values(gen_random_uuid(),v_owner,'Art Lux',61.57);
