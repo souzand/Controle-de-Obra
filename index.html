@@ -43,6 +43,8 @@
   .stat span{color:var(--muted);font-size:13px}
   .rel-cabecalho-fixo{position:sticky;top:var(--topbar-h,76px);z-index:5;background:var(--card);
     padding-top:8px;padding-bottom:8px}
+  .rel-rolagem{max-height:calc(100dvh - var(--topbar-h,76px) - 320px);min-height:280px;
+    overflow:auto;overscroll-behavior:contain}
   .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 2px 8px rgba(15,23,42,.04)}
   .panel-head{padding:16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
   .panel-head h2{margin:0;font-size:18px}
@@ -2490,11 +2492,13 @@ function renderRelatorios(){
       <div><b class="money-out">${money(totPagar)}</b><span>Total a pagar em aberto</span></div>
     </div>
     </div>
+    <div class="rel-rolagem">
     ${filtrados.length?filtrados.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
       <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · ${esc(nomeDe(l))} · vence ${fmt(l.data_vencimento||l.data)}</small></div>
       <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`).join("")
       :'<p class="hint">Nada em aberto com esses filtros.</p>'}
+    </div>
   </div>`;})():""}
   ${relatorioAtivo==="todasobras"?(()=>{
     const obrasOrdenadas=[...data.obras].sort((a,b)=>
@@ -2509,6 +2513,7 @@ function renderRelatorios(){
     <p style="font-size:15px"><strong>🗂️ Todas as obras</strong>
     <span class="hint">(em andamento, planejada, concluída, pausada, cancelada · clique no + para abrir)</span></p>
     ${cabecalho}
+    <div class="rel-rolagem">
     ${obrasOrdenadas.map(o=>{
       const ls=(data.lancamentos||[]).filter(l=>l.obra_id===o.id)
         .sort((a,b)=>a.tipo.localeCompare(b.tipo)||a.data.localeCompare(b.data));
@@ -2543,6 +2548,7 @@ function renderRelatorios(){
          `⬆️ ${money(abertoSoma(ent))} · ⬇️ ${money(abertoSoma(sai))}`],true);
       return html;
     }).join("")}
+    </div>
   </div>`;})():""}`;
 }
 
