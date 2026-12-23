@@ -1171,6 +1171,9 @@ async function sincronizarLancamentos(){
         .some(b=>b.pessoa_id||b.subcontratado_id);
       if(!bloqueado){
         for(const a of allocs){
+          const obraAloc=obra(a.obra_id);
+          const jaExiste=(data.lancamentos||[]).some(l=>l.alocacao_id===a.id && l.data===dia);
+          if(obraAloc && obraAloc.status!=="andamento" && !jaExiste) continue;
           const valorDia=a.valor_dia!=null?Number(a.valor_dia):valorPadraoDia(tabela,rec);
           if(!(valorDia>0)) continue;
           const valor=periodoDe(a)==="dia_todo"?valorDia:valorDia/2;
@@ -1217,8 +1220,8 @@ async function sincronizarLancamentos(){
           const {manual,valor_baixado,data_vencimento,competencia,pessoa_id,alocacao_id,...basico}=novo;
           try{ await persist("lancamentos",basico); }
           catch(e2){
-            notice("⚠️ Não consegui lançar automaticamente o pagamento de <strong>"+esc(rec?rec.nome:"")+"</strong>: "+esc(e2.message||e2),"err");
-            throw e2;
+            console.error("lançamento automático",rec?rec.nome:"",des.data,e2);
+            notice("⚠️ Não consegui lançar automaticamente o pagamento de <strong>"+esc(rec?rec.nome:"")+"</strong> ("+fmt(des.data)+"): "+esc(e2.message||e2),"err");
           }
         }
       }
