@@ -1212,8 +1212,7 @@ async function sincronizarLancamentos(){
           ex.alocacao_id!==payload.alocacao_id||ex.categoria!==payload.categoria;
         if(mudou) await persist("lancamentos",{...ex,...payload});
       }else{
-        const novo={id:uid(),...payload,valor_baixado:0,manual:false,
-          arquivo_path:null,arquivo_nome:null,arquivo_tipo:null,arquivo_tamanho:null};
+        const novo={id:uid(),...payload,valor_baixado:0,manual:false};
         try{ await persist("lancamentos",novo); }
         catch(e){
           // Banco ainda sem alguma coluna nova: tenta sem elas antes de desistir.
