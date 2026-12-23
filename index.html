@@ -2430,8 +2430,16 @@ function renderRelatorios(){
   ${relatorioAtivo==="receberpagar"?(()=>{
     const hoje=new Date();
     let ini,fim;
-    if(filtroAberto.tipo==="semana"){
+    if(filtroAberto.tipo==="ontem"){
+      ini=fim=iso(addDays(hoje,-1));
+    }else if(filtroAberto.tipo==="hoje"){
+      ini=fim=iso(hoje);
+    }else if(filtroAberto.tipo==="amanha"){
+      ini=fim=iso(addDays(hoje,1));
+    }else if(filtroAberto.tipo==="semana"){
       const seg=startOfWeek(hoje); ini=iso(seg); fim=iso(addDays(seg,6));
+    }else if(filtroAberto.tipo==="semanapassada"){
+      const seg=addDays(startOfWeek(hoje),-7); ini=iso(seg); fim=iso(addDays(seg,6));
     }else if(filtroAberto.tipo==="periodo"&&filtroAberto.inicio&&filtroAberto.fim){
       ini=filtroAberto.inicio; fim=filtroAberto.fim;
     }else{
@@ -2461,7 +2469,7 @@ function renderRelatorios(){
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
       <div class="field" style="margin:0"><label>Período</label>
         <select onchange="filtroAberto.tipo=this.value;renderRelatorios()">
-          ${[["semana","Esta semana"],["mes","Este mês"],["periodo","Período escolhido"]]
+          ${[["ontem","Ontem"],["hoje","Hoje"],["amanha","Amanhã"],["semana","Esta semana"],["semanapassada","Semana passada"],["mes","Este mês"],["periodo","Período escolhido"]]
             .map(([v,r])=>`<option value="${v}" ${filtroAberto.tipo===v?"selected":""}>${r}</option>`).join("")}
         </select></div>
       ${filtroAberto.tipo==="periodo"?`
