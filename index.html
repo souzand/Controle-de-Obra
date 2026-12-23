@@ -1152,7 +1152,10 @@ function agendarSyncLancamentos(allocs){
     filaSyncLanc.set(chave,atual);
   }
   clearTimeout(filaSyncTimer);
-  filaSyncTimer=setTimeout(()=>{ sincronizarLancamentos().catch(e=>console.error(e)); },700);
+  filaSyncTimer=setTimeout(()=>{ sincronizarLancamentos().catch(e=>{
+    console.error(e);
+    notice("⚠️ Falha ao lançar automaticamente na Movimentação: "+esc(e.message||e),"err");
+  }); },700);
 }
 async function sincronizarLancamentos(){
   const itens=[...filaSyncLanc.values()]; filaSyncLanc.clear();
@@ -1206,8 +1209,18 @@ async function sincronizarLancamentos(){
           ex.alocacao_id!==payload.alocacao_id||ex.categoria!==payload.categoria;
         if(mudou) await persist("lancamentos",{...ex,...payload});
       }else{
-        await persist("lancamentos",{id:uid(),...payload,valor_baixado:0,manual:false,
-          arquivo_path:null,arquivo_nome:null,arquivo_tipo:null,arquivo_tamanho:null});
+        const novo={id:uid(),...payload,valor_baixado:0,manual:false,
+          arquivo_path:null,arquivo_nome:null,arquivo_tipo:null,arquivo_tamanho:null};
+        try{ await persist("lancamentos",novo); }
+        catch(e){
+          // Banco ainda sem alguma coluna nova: tenta sem elas antes de desistir.
+          const {manual,valor_baixado,data_vencimento,competencia,pessoa_id,alocacao_id,...basico}=novo;
+          try{ await persist("lancamentos",basico); }
+          catch(e2){
+            notice("⚠️ Não consegui lançar automaticamente o pagamento de <strong>"+esc(rec?rec.nome:"")+"</strong>: "+esc(e2.message||e2),"err");
+            throw e2;
+          }
+        }
       }
     }
     for(const ex of existentes){
@@ -1282,6 +1295,8 @@ async function loadFromSupabase(){
     notice("⚠️ Falta ativar no banco: "+warnings.join("; ")+" no SQL Editor do Supabase e recarregue a página.","err");
   }
   await loadHistorico();
+  const limite=addDaysIso(iso(new Date()),-45);
+  agendarSyncLancamentos(data.alocacoes.filter(a=>a.data_fim>=limite));
 }
 async function loadHistorico(){
   if(!supabaseClient || !currentUser || !workspaceOwnerId){ historico=[]; return; }
