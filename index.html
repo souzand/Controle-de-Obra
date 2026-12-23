@@ -1128,6 +1128,9 @@ async function copiarEscalaGrupo(){
 }
 
 /* ---------- Alocação vira lançamento automático ---------- */
+// Lançamentos automáticos só a partir de segunda-feira, 28/12/2026.
+// Dias anteriores não são lançados automaticamente (decisão do Anderson).
+const INICIO_LANCAMENTOS_AUTOMATICOS="2026-12-28";
 function valorPadraoDia(tabela,rec){
   if(!rec) return 0;
   if(tabela==="subcontratados") return 0; // manual, sem padrão
@@ -1164,7 +1167,7 @@ async function sincronizarLancamentos(){
     const rec=data[tabela].find(x=>x.id===id);
     // desejados: um lançamento por dia alocado, sem bloqueio
     const desejados=new Map();
-    let dia=inicio, guarda=0;
+    let dia=inicio<INICIO_LANCAMENTOS_AUTOMATICOS?INICIO_LANCAMENTOS_AUTOMATICOS:inicio, guarda=0;
     while(dia<=fim && guarda++<366){
       const allocs=tabela==="subcontratados"?allocsSubOn(id,dia):allocsOn(id,dia);
       const bloqueado=(tabela==="subcontratados"?blocksSubOn(id,dia):blocksOn(id,dia))
@@ -1185,7 +1188,7 @@ async function sincronizarLancamentos(){
     }
     const existentes=(data.lancamentos||[]).filter(l=>l.alocacao_id &&
       (tabela==="subcontratados"?l.subcontratado_id===id:l.pessoa_id===id) &&
-      l.data>=inicio && l.data<=fim);
+      l.data>=INICIO_LANCAMENTOS_AUTOMATICOS && l.data>=inicio && l.data<=fim);
     const usados=new Set();
     for(const [chave,des] of desejados){
       const ex=existentes.find(l=>!usados.has(l.id) &&
@@ -1297,8 +1300,7 @@ async function loadFromSupabase(){
     notice("⚠️ Falta ativar no banco: "+warnings.join("; ")+" no SQL Editor do Supabase e recarregue a página.","err");
   }
   await loadHistorico();
-  const limite=addDaysIso(iso(new Date()),-45);
-  agendarSyncLancamentos(data.alocacoes.filter(a=>a.data_fim>=limite));
+  agendarSyncLancamentos(data.alocacoes.filter(a=>a.data_fim>=INICIO_LANCAMENTOS_AUTOMATICOS));
 }
 async function loadHistorico(){
   if(!supabaseClient || !currentUser || !workspaceOwnerId){ historico=[]; return; }
