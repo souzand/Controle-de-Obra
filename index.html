@@ -493,7 +493,8 @@ function hasConflict(list, alloc){
 function money(v){
   return Number(v||0).toLocaleString("en-US",{style:"currency",currency:"USD"});
 }
-function isOverhead(o){ return (o?.nome||"").trim().toLowerCase()==="overhead"; }
+function isOverhead(o){ return ["overhead","overhead/administrativo"].includes((o?.nome||"").trim().toLowerCase()); }
+function nomeObra(o){ return isOverhead(o)?"Overhead/Administrativo":(o?.nome||""); }
 function categoriasMovimentacao(){
   const seen=new Set(), out=[];
   const custom=(data.categorias_financeiras||[])
@@ -755,7 +756,6 @@ function renderObras(){
   const q=($("#searchObras").value||"").toLowerCase();
   const filtro=$("#filtroStatusObras");
   const statusSel=filtro?.value||"";
-  // Overhead não aparece na aba Obras: ele só existe no menu da Movimentação.
   const todas=data.obras.filter(o=>!isOverhead(o));
   if(filtro){
     const conta=fn=>todas.filter(fn).length;
@@ -784,36 +784,26 @@ function renderObras(){
     // Em andamento sempre primeiro; concluídas por último. Dentro de cada
     // situação vale a ordenação escolhida (cadastro, nome ou valor).
     .sort((a,b)=>((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9)) || secundaria(a,b));
+  const overheadCard=data.obras.find(isOverhead);
+  if(overheadCard && (!statusSel||statusSel==="abertas"||statusSel==="andamento") &&
+     (!q || "overhead administrativo empresa".includes(q))) list.push(overheadCard);
   $("#obrasList").innerHTML = list.length ? `<div class="grid">${list.map(o=>{
-    const team=[...new Set(data.alocacoes.filter(a=>a.obra_id===o.id)
-      .map(a=>pessoa(a.pessoa_id)?.nome||subcontratado(a.subcontratado_id)?.nome).filter(Boolean))];
-    const fin=obraFinanceiro(o);
-    const sub=o.subcontratado_id?subcontratado(o.subcontratado_id):null;
-    const temFinanceiro=fin.valorObra>0||fin.entradas>0||fin.saidas>0||sub;
-    const relatorio=temFinanceiro?`<div class="relatorio">
-      <p>💵 Valor da obra: <strong>${fin.valorObra>0?money(fin.valorObra):"não informado"}</strong>${fin.extra>0?" + extra "+money(fin.extra):""} · Total a receber: <strong>${money(fin.totalReceber)}</strong></p>
-      <p>⬆️ Entradas recebidas: ${money(fin.entradas)} · Falta receber: <strong>${money(fin.faltaReceber)}</strong></p>
-      <p>⬇️ Saídas da obra: ${money(fin.saidas)}</p>
-      ${sub?`<p>🤝 Subcontratado: <strong>${esc(sub.nome)}</strong> · repasse <strong>${money(fin.valorSub)}</strong> · pago ${money(fin.pagoSub)} · falta pagar <strong>${money(fin.restanteSub)}</strong></p>
-      <p>📅 Fim do serviço do subcontratado: ${fmt(o.data_fim)} (fim da obra)</p>`:""}
-      <p>🏢 Fica para a empresa: <strong>${money(fin.ficaEmpresa)}</strong></p>
-    </div>`:"";
+    const overhead=isOverhead(o);
     return `<article class="card">
       <div style="display:flex;gap:10px;align-items:start;justify-content:space-between">
-        <h3>${esc(o.nome)}</h3><span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>
+        <h3><a href="#" onclick="openObraReport('${o.id}');return false" title="Abrir relatório da obra">${esc(nomeObra(o))}</a></h3>
+        <span class="status ${esc(o.status)}">${overhead?"Administrativo":esc(STATUS[o.status]||o.status)}</span>
       </div>
-      <p>👤 Cliente: <strong>${esc(o.cliente||"—")}</strong></p>
+      ${overhead?`<p>🏢 Entradas e saídas internas da empresa.</p>`:`<p>👤 Cliente: <strong>${esc(o.cliente||"—")}</strong></p>
       <p>📍 ${esc(o.endereco||"Endereço não informado")}${o.cidade?" · "+esc(o.cidade):""}</p>
       <p>📅 ${fmt(o.data_inicio)} → ${fmt(o.data_fim)}</p>
-      ${o.observacoes?`<p>${esc(o.observacoes)}</p>`:""}
       <div class="progress"><i style="width:${obraProgress(o)}%;background:${esc(o.cor||COLORS[0])}"></i></div>
-      <p style="font-size:12.5px">${obraProgress(o)}% do prazo decorrido</p>
-      <div class="chips">${team.length?team.map(n=>`<span class="chip">👷 ${esc(n)}</span>`).join(""):'<span class="chip">Ninguém alocado ainda</span>'}</div>
-      ${relatorio}
-      <div class="card-actions">
+      <p style="font-size:12.5px">${obraProgress(o)}% do prazo decorrido</p>`}
+      <p class="hint">Clique no nome para ver o relatório (valores, quem trabalhou e subcontratados).</p>
+      ${overhead?"":`<div class="card-actions">
         <button class="btn small" onclick="openObraForm('${o.id}')">Editar</button>
         <button class="btn small danger" onclick="deleteRecord('obras','${o.id}','esta obra, suas alocações e seus lançamentos')">Excluir</button>
-      </div></article>`;
+      </div>`}</article>`;
   }).join("")}</div>`
   : `<div class="empty"><h3>Nenhuma obra encontrada</h3><p>Cadastre uma obra com endereço e datas.</p>
      <button class="btn primary" onclick="openObraForm()">+ Nova obra</button></div>`;
@@ -827,12 +817,72 @@ async function ensureOverhead(){
   if(supabaseClient && currentUser && !canEdit()) return null;
   const today=new Date();
   return persist("obras",{
-    id:uid(),nome:"Overhead",cliente:"Empresa",
+    id:uid(),nome:"Overhead/Administrativo",cliente:"Empresa",
     endereco:"Custos diretos da empresa",cidade:"",
     data_inicio:iso(today),data_fim:iso(addDays(today,364)),
     status:"andamento",cor:"#334155",
     observacoes:"Custos diretos da empresa (overhead), sem obra de cliente."
   });
+}
+
+let obraReportFiltro={tipo:"tudo",valor:""};
+function openObraReport(id){
+  const o=obra(id); if(!o) return;
+  const f=obraReportFiltro;
+  const dentro=dataIso=>{
+    if(f.tipo==="tudo"||!f.valor) return true;
+    if(f.tipo==="dia") return dataIso===f.valor;
+    if(f.tipo==="mes") return dataIso.slice(0,7)===f.valor;
+    if(f.tipo==="ano") return dataIso.slice(0,4)===f.valor;
+    return true;
+  };
+  const lancs=(data.lancamentos||[]).filter(l=>l.obra_id===id)
+    .filter(l=>f.tipo==="competencia" ? (!f.valor||l.competencia===f.valor) : dentro(l.data))
+    .sort((a,b)=>b.data.localeCompare(a.data));
+  const allocs=data.alocacoes.filter(a=>a.obra_id===id && dentro(a.data_inicio))
+    .sort((a,b)=>b.data_inicio.localeCompare(a.data_inicio));
+  const entradas=lancs.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
+  const saidas=lancs.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
+  const aberto=lancs.reduce((t,l)=>t+valorAberto(l)*(l.tipo==="entrada"?1:-1),0);
+  const fin=obraFinanceiro(o);
+  const sub=o.subcontratado_id?subcontratado(o.subcontratado_id):null;
+  const inputTipo=f.tipo==="dia"?"date":f.tipo==="ano"?"number":"month";
+  openModal(`<h2>📋 ${esc(nomeObra(o))}</h2>
+  <p class="sub">${isOverhead(o)?"Entradas e saídas internas da empresa.":`${esc(o.cliente||"")} · ${esc(o.endereco||"")}${o.cidade?" · "+esc(o.cidade):""} · ${fmt(o.data_inicio)} → ${fmt(o.data_fim)} · ${esc(STATUS[o.status]||o.status)}`}</p>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:14px">
+    <div class="field" style="margin:0"><label>Filtrar por</label>
+      <select id="obraReportTipo">
+        ${[["tudo","Tudo"],["dia","Dia"],["mes","Mês"],["ano","Ano"],["competencia","Competência"]].map(([v,r])=>`<option value="${v}" ${f.tipo===v?"selected":""}>${r}</option>`).join("")}
+      </select></div>
+    ${f.tipo!=="tudo"?`<div class="field" style="margin:0"><label>${f.tipo==="ano"?"Ano":f.tipo==="dia"?"Dia":"Mês/ano"}</label>
+      <input id="obraReportValor" type="${inputTipo}" value="${esc(f.valor)}" ${f.tipo==="ano"?'min="2020" max="2100" placeholder="2026"':""}></div>`:""}
+    <button class="btn" type="button" onclick="aplicarFiltroObraReport('${id}')">Filtrar</button>
+  </div>
+  <div class="fin-summary" style="grid-template-columns:repeat(4,1fr)">
+    <div><b class="money-in">${money(entradas)}</b><span>Entradas</span></div>
+    <div><b class="money-out">${money(saidas)}</b><span>Saídas</span></div>
+    <div><b class="${entradas-saidas>=0?"money-in":"money-out"}">${money(entradas-saidas)}</b><span>Diferença</span></div>
+    <div><b>${money(Math.abs(aberto))}</b><span>${aberto>=0?"A receber em aberto":"A pagar em aberto"}</span></div>
+  </div>
+  ${!isOverhead(o)?`<div class="relatorio"><p>💵 Valor da obra: <strong>${fin.valorObra>0?money(fin.valorObra):"não informado"}</strong>${fin.extra>0?" + extra "+money(fin.extra):""} · total a receber <strong>${money(fin.totalReceber)}</strong> · recebido ${money(fin.entradas)} · falta receber <strong>${money(fin.faltaReceber)}</strong></p>
+  ${sub?`<p>🤝 Subcontratado: <strong>${esc(sub.nome)}</strong> · repasse ${money(fin.valorSub)} · pago ${money(fin.pagoSub)} · falta pagar <strong>${money(fin.restanteSub)}</strong></p>`:""}
+  <p>🏢 Fica para a empresa: <strong>${money(fin.ficaEmpresa)}</strong></p></div>`:""}
+  <h3 style="margin:16px 0 6px">👷 Quem trabalhou</h3>
+  ${allocs.length?allocs.map(a=>`<div style="padding:7px 0;border-top:1px solid var(--line)">
+    <strong>${esc(pessoa(a.pessoa_id)?.nome||subcontratado(a.subcontratado_id)?.nome||"—")}</strong>
+    ${a.subcontratado_id?" (subcontratado)":""} · ${fmt(a.data_inicio)}${a.data_fim!==a.data_inicio?" → "+fmt(a.data_fim):""} · ${esc(PERIODOS[periodoDe(a)]||"")}${a.valor_dia!=null?" · "+money(a.valor_dia)+"/dia":""}
+  </div>`).join(""):'<p class="hint">Ninguém alocado neste filtro.</p>'}
+  <h3 style="margin:16px 0 6px">💰 Lançamentos</h3>
+  ${lancs.length?lancs.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line)">
+    <div style="flex:1;min-width:220px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
+    <small style="display:block">${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small></div>
+    <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong></div>`).join("")
+    :'<p class="hint">Nenhum lançamento neste filtro.</p>'}
+  <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
+}
+function aplicarFiltroObraReport(id){
+  obraReportFiltro={tipo:$("#obraReportTipo").value,valor:$("#obraReportValor")?.value||""};
+  openObraReport(id);
 }
 
 function renderPessoas(){
@@ -1879,7 +1929,7 @@ function renderMovimentacao(){
   const el=$("#movimentacaoList"); if(!el) return;
   const filtroObra=$("#movFiltroObra"), filtroTipo=$("#movFiltroTipo"), busca=$("#movBusca");
   const obrasOrdenadas=[...data.obras].sort((a,b)=>
-    (isOverhead(b)-isOverhead(a)) || a.nome.localeCompare(b.nome));
+    (isOverhead(a)-isOverhead(b)) || a.nome.localeCompare(b.nome));
   const obraSel=filtroObra.value;
   filtroObra.innerHTML=`<option value="">Overhead e todas as obras</option>`+
     obrasOrdenadas.map(o=>`<option value="${o.id}" ${o.id===obraSel?"selected":""}>${esc(o.nome)}</option>`).join("");
@@ -1980,7 +2030,7 @@ async function openMovimentacaoForm(id=null){
   if(id && !atual){ alert("Registro não encontrado. Recarregue a página."); return; }
   let tipo=atual?.tipo||"saida";
   const obrasOrdenadas=[...data.obras].sort((a,b)=>
-    (isOverhead(b)-isOverhead(a)) ||
+    (isOverhead(a)-isOverhead(b)) ||
     ((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9)) ||
     a.nome.localeCompare(b.nome));
   if(!obrasOrdenadas.length){
