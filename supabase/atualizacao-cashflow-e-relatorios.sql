@@ -127,3 +127,6 @@ grant select, insert, update, delete on public.fechadores to authenticated;
 
 alter table public.obras
   add column if not exists fechador_id uuid references public.fechadores(id) on delete set null;
+
+-- 11) Função neste encaixe (categoria do lançamento automático).
+alter table public.alocacoes add column if not exists categoria text;

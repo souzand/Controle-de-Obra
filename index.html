@@ -230,8 +230,9 @@
           <option value="abertas">Em aberto</option>
           <option value="andamento">Em andamento</option>
           <option value="planejada">Planejada</option>
-          <option value="pausada">Pausada</option>
           <option value="concluida">Concluída</option>
+          <option value="pausada">Pausada</option>
+          <option value="cancelada">Cancelada</option>
         </select>
         <select id="ordenarObras" aria-label="Ordenar obras">
           <option value="padrao">Ordenar: padrão</option>
@@ -387,7 +388,7 @@
 const $ = (s, el=document) => el.querySelector(s);
 const $$ = (s, el=document) => [...el.querySelectorAll(s)];
 const COLORS = ["#b45309","#1d4ed8","#15803d","#7c3aed","#be185d","#0f766e","#a16207","#334155"];
-const STATUS = {planejada:"Planejada", andamento:"Em andamento", pausada:"Pausada", concluida:"Concluída"};
+const STATUS = {andamento:"Em andamento", planejada:"Planejada", concluida:"Concluída", pausada:"Pausada", cancelada:"Cancelada"};
 
 // Banco de dados do Anderson (chave publishable é pública por design;
 // os dados ficam protegidos pelo login + regras RLS). A conexão é fixa
@@ -433,7 +434,7 @@ const CATEGORIAS_MOVIMENTACAO = [
   "Licenças e Taxas","SubContratados","Seguro - Mão de obra","Alimentação",
   "Outros","Pedágio / EZPass","Salário dono","Troca de Óleo","Manutenção",
   "Hospedagem","Impostos","Aluguel (warehouse)","Drywall","Terceirização",
-  "Runner","Juros","Custos administrativos","Erro/Correção",
+  "Runner","Helper","Juros","Custos administrativos","Erro/Correção",
   "Anteriores - Entrada/Despesa"
 ];
 let movLimit = 100; // registros exibidos por vez na aba Movimentação
@@ -825,8 +826,8 @@ function obraProgress(o){
   if(!start||!end||end<=start) return o.status==="concluida"?100:0;
   return Math.max(0,Math.min(100,Math.round((now-start)/(end-start)*100)));
 }
-const STATUS_ORDEM={andamento:0,planejada:1,pausada:2,concluida:3};
-function obraEmAberto(o){ return o.status!=="concluida"; }
+const STATUS_ORDEM={andamento:0,planejada:1,concluida:2,pausada:3,cancelada:4};
+function obraEmAberto(o){ return o.status!=="concluida"&&o.status!=="cancelada"; }
 function renderObras(){
   const q=($("#searchObras").value||"").toLowerCase();
   const filtro=$("#filtroStatusObras");
@@ -840,7 +841,8 @@ function renderObras(){
       andamento:`Em andamento (${conta(o=>o.status==="andamento")})`,
       planejada:`Planejada (${conta(o=>o.status==="planejada")})`,
       pausada:`Pausada (${conta(o=>o.status==="pausada")})`,
-      concluida:`Concluída (${conta(o=>o.status==="concluida")})`
+      concluida:`Concluída (${conta(o=>o.status==="concluida")})`,
+      cancelada:`Cancelada (${conta(o=>o.status==="cancelada")})`
     };
     [...filtro.options].forEach(op=>{ op.textContent=rotulos[op.value]||op.textContent; });
   }
@@ -1287,9 +1289,8 @@ async function copiarEscalaGrupo(){
 // Dias anteriores não são lançados automaticamente (decisão do Anderson).
 const INICIO_LANCAMENTOS_AUTOMATICOS="2026-12-28";
 function valorPadraoDia(tabela,rec){
-  if(!rec) return 0;
   if(tabela==="subcontratados") return 0; // manual, sem padrão
-  return String(rec.categoria||"").toLowerCase()==="runner" ? 250 : 320;
+  return 320;
 }
 function tercaSeguinte(diaIso){
   const d=parseDate(diaIso); if(!d) return diaIso;
@@ -1336,7 +1337,8 @@ async function sincronizarLancamentos(){
           if(!(valorDia>0)) continue;
           const valor=periodoDe(a)==="dia_todo"?valorDia:valorDia/2;
           desejados.set(a.obra_id+"|"+dia+"|"+periodoDe(a),{
-            obra_id:a.obra_id,data:dia,valor,alocacao_id:a.id,periodo:periodoDe(a)});
+            obra_id:a.obra_id,data:dia,valor,alocacao_id:a.id,periodo:periodoDe(a),
+            categoria:a.categoria||null});
         }
       }
       dia=addDaysIso(dia,1);
@@ -1352,7 +1354,7 @@ async function sincronizarLancamentos(){
         existentes.find(l=>!usados.has(l.id) && l.data===des.data && l.obra_id===des.obra_id);
       const payload={
         obra_id:des.obra_id,tipo:"saida",
-        categoria:(rec&&rec.categoria)||(tabela==="subcontratados"?"SubContratados":"Mão de Obra"),
+        categoria:des.categoria||(tabela==="subcontratados"?"SubContratados":"Mão de Obra"),
         valor:des.valor,data:des.data,
         data_vencimento:tercaSeguinte(des.data),
         competencia:des.data.slice(0,7),
@@ -2311,6 +2313,8 @@ function openTransferForm(){
 
 /* ---------- Relatórios ---------- */
 let relatorioAtivo="competencia";
+let filtroAberto={tipo:"mes",inicio:"",fim:"",pessoas:new Set(),categorias:new Set()};
+let obrasAbertasRel=new Set();
 function barraGrafico(rotulo,valor,maximo,classe){
   const pct=maximo>0?Math.max(2,Math.round(Math.abs(valor)/maximo*100)):0;
   return `<div style="display:flex;gap:10px;align-items:center;padding:5px 0">
@@ -2389,7 +2393,7 @@ function renderRelatorios(){
     <div><b class="${saldoContas>=0?"money-in":"money-out"}">${money(saldoContas)}</b><span>Saldo em contas</span></div>
   </div>
   <div class="tabs" style="margin:16px 16px 0">
-    ${[["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"]]
+    ${[["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"],["receberpagar","💵 A receber / a pagar"],["todasobras","🗂️ Todas as obras"]]
       .map(([v,r])=>`<button class="tab ${relatorioAtivo===v?"active":""}" type="button" onclick="relatorioAtivo='${v}';renderRelatorios()">${r}</button>`).join("")}
   </div>
   ${relatorioAtivo==="competencia"?`<div class="relatorio" style="margin:14px 16px 0">
@@ -2422,9 +2426,126 @@ function renderRelatorios(){
       <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · vence ${fmt(l.data_vencimento||l.data)}${l.competencia?" · competência "+esc(l.competencia):""}</small></div>
       <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`;
     }).join(""):'<p class="hint">Nada em aberto. 🎉</p>'}
-  </div>`:""}`;
+  </div>`:""}
+  ${relatorioAtivo==="receberpagar"?(()=>{
+    const hoje=new Date();
+    let ini,fim;
+    if(filtroAberto.tipo==="semana"){
+      const seg=startOfWeek(hoje); ini=iso(seg); fim=iso(addDays(seg,6));
+    }else if(filtroAberto.tipo==="periodo"&&filtroAberto.inicio&&filtroAberto.fim){
+      ini=filtroAberto.inicio; fim=filtroAberto.fim;
+    }else{
+      ini=iso(new Date(hoje.getFullYear(),hoje.getMonth(),1));
+      fim=iso(new Date(hoje.getFullYear(),hoje.getMonth()+1,0));
+    }
+    const nomeDe=l=>l.pessoa_id?(pessoa(l.pessoa_id)?.nome||"—"):
+      l.subcontratado_id?(subcontratado(l.subcontratado_id)?.nome||"—"):"—";
+    const abertosPeriodo=abertos.filter(l=>{
+      const venc=l.data_vencimento||l.data;
+      return venc>=ini&&venc<=fim;
+    });
+    const pessoasDisp=[...new Set(abertosPeriodo.map(nomeDe))].sort();
+    const catsDisp=[...new Set(abertosPeriodo.map(l=>l.categoria))].sort();
+    const filtrados=abertosPeriodo.filter(l=>
+      (!filtroAberto.pessoas.size||filtroAberto.pessoas.has(nomeDe(l)))&&
+      (!filtroAberto.categorias.size||filtroAberto.categorias.has(l.categoria)))
+      .sort((a,b)=>String(a.data_vencimento||a.data).localeCompare(String(b.data_vencimento||b.data)));
+    const totReceber=filtrados.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+valorAberto(l),0);
+    const totPagar=filtrados.filter(l=>l.tipo==="saida").reduce((t,l)=>t+valorAberto(l),0);
+    const checks=(lista,conjunto,fn)=>lista.map(nome=>
+      `<label class="check" style="display:inline-flex;margin:0 12px 6px 0">
+        <input type="checkbox" ${conjunto.has(nome)?"checked":""} onchange="${fn}('${esc(nome).replace(/'/g,"\\'")}',this.checked)"> ${esc(nome)}</label>`).join("");
+    return `<div class="relatorio" style="margin:14px 16px 16px">
+    <p style="font-size:15px"><strong>💵 A receber / a pagar em aberto</strong>
+    <span class="hint">(vencimento de ${fmt(ini)} até ${fmt(fim)} · só valores em aberto)</span></p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
+      <div class="field" style="margin:0"><label>Período</label>
+        <select onchange="filtroAberto.tipo=this.value;renderRelatorios()">
+          ${[["semana","Esta semana"],["mes","Este mês"],["periodo","Período escolhido"]]
+            .map(([v,r])=>`<option value="${v}" ${filtroAberto.tipo===v?"selected":""}>${r}</option>`).join("")}
+        </select></div>
+      ${filtroAberto.tipo==="periodo"?`
+      <div class="field" style="margin:0"><label>De</label>
+        <input type="date" value="${filtroAberto.inicio}" onchange="filtroAberto.inicio=this.value;renderRelatorios()"></div>
+      <div class="field" style="margin:0"><label>Até</label>
+        <input type="date" value="${filtroAberto.fim}" onchange="filtroAberto.fim=this.value;renderRelatorios()"></div>`:""}
+    </div>
+    <p><strong>Pessoas</strong> <span class="hint">(marque uma ou mais; nenhuma marcada = todas)</span><br>
+      ${checks(pessoasDisp,filtroAberto.pessoas,"alternarFiltroPessoa")||'<span class="hint">—</span>'}</p>
+    <p><strong>Categorias</strong> <span class="hint">(marque uma ou mais; nenhuma marcada = todas)</span><br>
+      ${checks(catsDisp,filtroAberto.categorias,"alternarFiltroCategoria")||'<span class="hint">—</span>'}</p>
+    <div class="fin-summary" style="grid-template-columns:1fr 1fr">
+      <div><b class="money-in">${money(totReceber)}</b><span>Total a receber em aberto</span></div>
+      <div><b class="money-out">${money(totPagar)}</b><span>Total a pagar em aberto</span></div>
+    </div>
+    ${filtrados.length?filtrados.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
+      <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
+      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · ${esc(nomeDe(l))} · vence ${fmt(l.data_vencimento||l.data)}</small></div>
+      <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`).join("")
+      :'<p class="hint">Nada em aberto com esses filtros.</p>'}
+  </div>`;})():""}
+  ${relatorioAtivo==="todasobras"?(()=>{
+    const obrasOrdenadas=[...data.obras].sort((a,b)=>
+      (isOverhead(a)-isOverhead(b))||
+      ((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9))||
+      a.nome.localeCompare(b.nome));
+    const linha=(rotulo,vals,negrito)=>`<div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line);${negrito?"font-weight:800":""}">
+      <span>${rotulo}</span><span>${vals[0]}</span><span>${vals[1]}</span><span>${vals[2]}</span></div>`;
+    const cabecalho=linha("<strong>Obra / Tipo / Data do lançamento / Categoria</strong>",
+      ["<strong>Valores (entrada e saída)</strong>","<strong>Totais recebidos e pagos</strong>","<strong>Totais a receber e a pagar</strong>"],false);
+    return `<div class="relatorio" style="margin:14px 16px 16px">
+    <p style="font-size:15px"><strong>🗂️ Todas as obras</strong>
+    <span class="hint">(em andamento, planejada, concluída, pausada, cancelada · clique no + para abrir)</span></p>
+    ${cabecalho}
+    ${obrasOrdenadas.map(o=>{
+      const ls=(data.lancamentos||[]).filter(l=>l.obra_id===o.id)
+        .sort((a,b)=>a.tipo.localeCompare(b.tipo)||a.data.localeCompare(b.data));
+      const soma=(fn)=>ls.filter(fn).reduce((t,l)=>t+Number(l.valor||0),0);
+      const baixado=(fn)=>ls.filter(fn).reduce((t,l)=>t+Number(l.valor_baixado||0),0);
+      const abertoSoma=(fn)=>ls.filter(fn).reduce((t,l)=>t+valorAberto(l),0);
+      const ent=l=>l.tipo==="entrada", sai=l=>l.tipo==="saida";
+      const aberta=obrasAbertasRel.has(o.id);
+      let html=linha(
+        `<button class="btn small" type="button" onclick="alternarObraRel('${o.id}')">${aberta?"−":"+"}</button>
+         <a href="#" onclick="openObraReport('${o.id}');return false"><strong>${esc(nomeObra(o))}</strong></a>
+         <span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>`,
+        [`⬆️ ${money(soma(ent))} · ⬇️ ${money(soma(sai))}`,
+         `recebido ${money(baixado(ent))} · pago ${money(baixado(sai))}`,
+         `a receber ${money(abertoSoma(ent))} · a pagar ${money(abertoSoma(sai))}`],true);
+      if(aberta){
+        for(const tipo of ["entrada","saida"]){
+          const doTipo=ls.filter(l=>l.tipo===tipo);
+          if(!doTipo.length) continue;
+          html+=linha(`&nbsp;&nbsp;&nbsp;${tipo==="entrada"?"Entrada":"Saída"}`,
+            [money(soma(l=>l.tipo===tipo)),money(baixado(l=>l.tipo===tipo)),money(abertoSoma(l=>l.tipo===tipo))],false);
+          for(const l of doTipo){
+            html+=linha(`&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;${fmt(l.data)} · ${esc(l.categoria)}${l.descricao?" — "+esc(l.descricao):""}`,
+              [money(l.valor),money(l.valor_baixado||0),money(valorAberto(l))],false);
+          }
+        }
+        if(!ls.length) html+=linha("&nbsp;&nbsp;&nbsp;Sem lançamentos",["","",""],false);
+      }
+      html+=linha(`<strong>${esc(nomeObra(o))} Total</strong>`,
+        [`⬆️ ${money(soma(ent))} · ⬇️ ${money(soma(sai))}`,
+         `recebido ${money(baixado(ent))} · pago ${money(baixado(sai))}`,
+         `a receber ${money(abertoSoma(ent))} · a pagar ${money(abertoSoma(sai))}`],true);
+      return html;
+    }).join("")}
+  </div>`;})():""}`;
 }
 
+function alternarFiltroPessoa(nome,marcado){
+  marcado?filtroAberto.pessoas.add(nome):filtroAberto.pessoas.delete(nome);
+  renderRelatorios();
+}
+function alternarFiltroCategoria(nome,marcado){
+  marcado?filtroAberto.categorias.add(nome):filtroAberto.categorias.delete(nome);
+  renderRelatorios();
+}
+function alternarObraRel(id){
+  obrasAbertasRel.has(id)?obrasAbertasRel.delete(id):obrasAbertasRel.add(id);
+  renderRelatorios();
+}
 function renderMovimentacao(){
   const el=$("#movimentacaoList"); if(!el) return;
   const filtroObra=$("#movFiltroObra"), filtroTipo=$("#movFiltroTipo"), busca=$("#movBusca");
@@ -2832,7 +2953,6 @@ function openPessoaForm(id=null){
   <form id="pessoaForm"><div class="form">
     ${field("Nome *","nome",p.nome,"text","required")}
     ${field("Função","funcao",p.funcao,"text",'placeholder="Pedreiro, ajudante, pintor…"')}
-    ${campoCategoria(p.categoria)}
     ${field("Data de início","data_inicio",p.data_inicio||"","date")}
     ${campoTelefone(p.telefone)}
     ${field("E-mail do Registro de Ponto","email_ponto",p.email_ponto||"","email",'placeholder="e-mail Google que usa no ponto"')}
@@ -2854,7 +2974,6 @@ function openPessoaForm(id=null){
       if(!(supabaseClient && currentUser && migrationPendingWhats))
         recPessoa.no_grupo_whatsapp=!!v.no_grupo_whatsapp;
       if(!(supabaseClient && currentUser && migrationPendingCash)){
-        recPessoa.categoria=v.categoria||null;
         recPessoa.data_inicio=v.data_inicio||null;
         recPessoa.email_ponto=v.email_ponto.trim().toLowerCase()||null;
         recPessoa.precisa_ponto=!!v.precisa_ponto;
@@ -3046,9 +3165,14 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
       <button class="btn small" type="button" onclick="createObraFromAlloc()">+ Nova obra</button></div>
     ${field("Primeiro dia *","data_inicio",start,"date","required")}
     ${field("Último dia *","data_fim",end,"date","required")}
+    <div class="field"><label for="f_funcao_encaixe">Função neste encaixe</label>
+      <select id="f_funcao_encaixe" name="categoria">
+        ${categoriasMovimentacao().map(c=>`<option value="${esc(c)}" ${c===(a?.categoria||(isSub?"SubContratados":"Mão de Obra"))?"selected":""}>${esc(c)}</option>`).join("")}
+      </select>
+      <span class="hint">É a categoria do lançamento automático deste encaixe.</span></div>
     <div class="field"><label for="f_valor_dia">Valor do dia (US$)</label>
       <input id="f_valor_dia" name="valor_dia" type="number" min="0" step="0.01"
-        value="${a?.valor_dia!=null?a.valor_dia:(isSub?"":valorPadraoDia("pessoas",subjects.find(x=>x.id===selSubject)))}"
+        value="${a?.valor_dia!=null?a.valor_dia:(isSub?"":320)}"
         placeholder="${isSub?"informe o valor do dia":"320 (Runner 250)"}">
       <span class="hint">${isSub?"Sem valor padrão: informe o valor do dia do subcontratado.":"Padrão US$ 320/dia (Runner US$ 250)."} Meio dia lança metade; vira saída a pagar na Movimentação, vencendo na terça da semana seguinte.</span></div>
     <div class="field full"><label>Período *</label>
@@ -3114,6 +3238,10 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     if(blocked.length) msg+=`<br>🚫 <strong>Dia bloqueado:</strong> ${blocked.map(b=>esc(b.motivo||"bloqueio")+" (por "+esc(b.criado_por_email||"equipe")+")").join(", ")}.`;
     $("#allocWarning").innerHTML=msg;
   };
+  $("#f_funcao_encaixe").onchange=e=>{
+    const padrao={ "mão de obra":320,"runner":250,"helper":320 }[e.target.value.toLowerCase()];
+    if(padrao!=null && !isSub) $("#f_valor_dia").value=padrao;
+  };
   form.oninput=check; check();
   $("#allocBlockBtn").onclick=()=>{
     const v=formData(form);
@@ -3164,8 +3292,10 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     if(migrationPendingPacote) delete rec.periodo;
     if(!migrationPendingBloqueios) Object.assign(rec,periodoHoras(periodo));
     if(!migrationPendingFinanceiro) rec.hora_extra=Number(a?.hora_extra||0);
-    if(!(supabaseClient && currentUser && migrationPendingCash))
+    if(!(supabaseClient && currentUser && migrationPendingCash)){
       rec.valor_dia=v.valor_dia===""?null:Number(v.valor_dia);
+      rec.categoria=v.categoria||null;
+    }
     try{
       const comp=complementarOf(v);
       if(comp && comp.data_inicio===v.data_inicio && comp.data_fim===v.data_fim){
@@ -3237,8 +3367,10 @@ function allocClean(a,overrides={}){
   if(!migrationPendingFinanceiro){
     rec.hora_extra="hora_extra" in overrides ? Number(overrides.hora_extra||0) : Number(a.hora_extra||0);
   }
-  if(!(supabaseClient && currentUser && migrationPendingCash))
+  if(!(supabaseClient && currentUser && migrationPendingCash)){
     rec.valor_dia="valor_dia" in overrides ? overrides.valor_dia : (a.valor_dia??null);
+    rec.categoria="categoria" in overrides ? overrides.categoria : (a.categoria??null);
+  }
   return rec;
 }
 function planAllocException(a,day,parts){
