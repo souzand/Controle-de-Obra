@@ -99,3 +99,8 @@ grant select, insert, update, delete on public.transferencias_contas to authenti
 -- 8) Lançamento automático editado na mão (ex.: hora extra somada no valor)
 --    não é sobrescrito pela sincronização da alocação.
 alter table public.lancamentos add column if not exists manual boolean not null default false;
+
+-- 9) Overhead/Administrativo recebe encaixe de funcionário sem prazo:
+--    estende o fim para não travar alocação futura.
+update public.obras set data_fim = date '2099-12-31'
+ where lower(trim(nome)) in ('overhead','overhead/administrativo');
