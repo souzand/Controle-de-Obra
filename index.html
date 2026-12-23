@@ -314,11 +314,11 @@
     <div class="panel">
       <div class="panel-head">
         <div><h2>Relatórios</h2>
-        <p>Indicadores da empresa, das obras e dos serviços, com filtro de período por competência.</p></div>
+        <p>Indicadores da empresa, das obras e dos serviços. Para filtrar, escolha o mês/ano em “Competência de” e “até” (ex.: dez/2026 até jan/2027). Sem preencher, mostra todo o período.</p></div>
         <div class="spacer"></div>
         <label>Competência de <input type="month" id="relInicio"></label>
         <label>até <input type="month" id="relFim"></label>
-        <button class="btn" id="relLimpar" type="button">Todo o período</button>
+        <button class="btn" id="relLimpar" type="button">Ano atual</button>
       </div>
       <div id="relatoriosList"></div>
     </div>
@@ -599,7 +599,12 @@ function bindEvents(){
   $("#newContaBtn").onclick=()=>openContaForm();
   $("#relInicio").onchange=renderRelatorios;
   $("#relFim").onchange=renderRelatorios;
-  $("#relLimpar").onclick=()=>{ $("#relInicio").value=""; $("#relFim").value=""; renderRelatorios(); };
+  const anoAtual=new Date().getFullYear();
+  $("#relInicio").value=anoAtual+"-01"; $("#relFim").value=anoAtual+"-12";
+  $("#relLimpar").onclick=()=>{
+    const ano=new Date().getFullYear();
+    $("#relInicio").value=ano+"-01"; $("#relFim").value=ano+"-12"; renderRelatorios();
+  };
   $("#newTransferBtn").onclick=()=>openTransferForm();
   $("#movFiltroObra").onchange=()=>{ movLimit=100; renderMovimentacao(); };
   $("#movFiltroTipo").onchange=()=>{ movLimit=100; renderMovimentacao(); };
