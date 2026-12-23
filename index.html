@@ -876,7 +876,10 @@ function openObraReport(id){
   ${lancs.length?lancs.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line)">
     <div style="flex:1;min-width:220px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
     <small style="display:block">${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small></div>
-    <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong></div>`).join("")
+    <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong>
+    <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
+    <button class="btn small danger" type="button" onclick="deleteLancamento('${l.id}').then(()=>openObraReport('${id}'))">Excluir</button>
+    </div>`).join("")
     :'<p class="hint">Nenhum lançamento neste filtro.</p>'}
   <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
 }
@@ -1974,7 +1977,7 @@ function renderMovimentacao(){
           <div class="person-meta">Valor da obra ${fin.valorObra>0?money(fin.valorObra):"não informado"}${fin.extra>0?" + extra "+money(fin.extra):""} · entradas ${money(fin.entradas)} · falta receber ${money(fin.faltaReceber)} · saídas ${money(fin.saidas)} · diferença entrada − saída <strong class="${fin.entradas-fin.saidas>=0?"money-in":"money-out"}">${money(fin.entradas-fin.saidas)}</strong></div>
         </div>
         <strong class="${saldo>=0?"money-in":"money-out"}" style="font-size:16px">${money(saldo)}</strong>
-        <button class="btn small" type="button" onclick="document.querySelector('#movFiltroObra').value='${o.id}';movLimit=100;renderMovimentacao()">Ver lançamentos</button>
+        <button class="btn small" type="button" onclick="openObraReport('${o.id}')">Ver lançamentos</button>
       </div>`;
     }).join("")}
   </div>`:"";
@@ -1984,7 +1987,7 @@ function renderMovimentacao(){
       <p style="font-size:15px">🏢 <strong>Saldo da conta Overhead: <span class="${saldoOverhead>=0?"money-in":"money-out"}">${money(saldoOverhead)}</span></strong></p>
       <p>⬆️ Entradas ${money(entradasOverhead)} · ⬇️ Saídas ${money(saidasOverhead)} · ${lancsOverhead.length} lançamento(s)</p>
     </div>
-    ${overheadObra?`<button class="btn small" type="button" onclick="document.querySelector('#movFiltroObra').value='${overheadObra.id}';movLimit=100;renderMovimentacao()">Ver lançamentos do Overhead</button>`:""}
+    ${overheadObra?`<button class="btn small" type="button" onclick="openObraReport('${overheadObra.id}')">Ver lançamentos do Overhead</button>`:""}
   </div>
   ${saldosHtml}
   <div class="fin-summary" style="margin:14px 16px 0;grid-template-columns:repeat(4,1fr)">
