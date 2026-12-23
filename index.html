@@ -2413,6 +2413,8 @@ function allocClean(a,overrides={}){
   if(!migrationPendingFinanceiro){
     rec.hora_extra="hora_extra" in overrides ? Number(overrides.hora_extra||0) : Number(a.hora_extra||0);
   }
+  if(!(supabaseClient && currentUser && migrationPendingCash))
+    rec.valor_dia="valor_dia" in overrides ? overrides.valor_dia : (a.valor_dia??null);
   return rec;
 }
 function planAllocException(a,day,parts){
