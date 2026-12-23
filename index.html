@@ -246,6 +246,7 @@
           <option value="valor_maior">Valor: maior primeiro</option>
           <option value="valor_menor">Valor: menor primeiro</option>
         </select>
+        <button class="btn" id="juntarObrasBtn" type="button">🔀 Juntar duplicadas</button>
         <button class="btn primary" id="newObraBtn" type="button">+ Nova obra</button>
       </div>
       <div id="obrasList"></div>
@@ -632,6 +633,7 @@ function bindEvents(){
   $("#filtroStatusObras").onchange=renderObras;
   $("#refreshHistoricoBtn").onclick=async()=>{ await loadHistorico(); renderHistorico(); };
   $("#searchObras").oninput=renderObras;
+  $("#juntarObrasBtn").onclick=openJuntarObras;
   $("#searchPessoas").oninput=renderPessoas;
   $("#searchSubs").oninput=renderSubcontratados;
   $("#newSubBtn").onclick=()=>openSubForm();
@@ -972,6 +974,47 @@ function aplicarFiltroObraReport(id){
   openObraReport(id);
 }
 
+function openJuntarObras(){
+  const lista=[...data.obras].filter(o=>!isOverhead(o))
+    .sort((a,b)=>a.nome.localeCompare(b.nome));
+  const opcoes=lista.map(o=>`<option value="${o.id}">${esc(o.nome)} (${esc(STATUS[o.status]||o.status)})</option>`).join("");
+  openModal(`<h2>Juntar obras duplicadas</h2>
+  <p class="sub">Para obras repetidas por erro de digitação. Tudo da obra duplicada
+  (lançamentos, encaixes e prazos) passa para a obra certa, e a duplicada é apagada.</p>
+  <form id="juntarForm"><div class="form">
+    <div class="field full"><label>Obra duplicada (vai sumir)</label>
+      <select name="origem" required>${opcoes}</select></div>
+    <div class="field full"><label>Juntar dentro desta obra (fica)</label>
+      <select name="destino" required>${opcoes}</select></div>
+    <div class="field full"><label class="check">
+      <input type="checkbox" name="somar_valor" checked> Somar o valor fechado das duas obras</label></div>
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">Juntar obras</button></div></form>`);
+  $("#juntarForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    if(v.origem===v.destino){ alert("Escolha duas obras diferentes."); return; }
+    const origem=obra(v.origem), destino=obra(v.destino);
+    if(!confirm(`Juntar "${origem.nome}" dentro de "${destino.nome}"?\n\nLançamentos, encaixes e prazos passam para "${destino.nome}" e "${origem.nome}" é apagada.`)) return;
+    try{
+      if(supabaseClient && currentUser){
+        for(const tabela of ["lancamentos","alocacoes","prazos"]){
+          const {error}=await supabaseClient.from(tabela)
+            .update({obra_id:v.destino}).eq("obra_id",v.origem);
+          if(error && tabela!=="prazos") throw error;
+        }
+      }
+      for(const tabela of ["lancamentos","alocacoes","prazos"]){
+        (data[tabela]||[]).forEach(r=>{ if(r.obra_id===v.origem) r.obra_id=v.destino; });
+      }
+      if(v.somar_valor && Number(origem.valor||0)){
+        await persist("obras",{...destino,valor:Number(destino.valor||0)+Number(origem.valor||0)});
+      }
+      await removeRecord("obras",v.origem);
+      closeModal(); notice(`✔ Obras juntadas em <strong>${esc(destino.nome)}</strong>.`,"ok"); render();
+    }catch(err){ alert("Erro ao juntar: "+(err.message||err)); }
+  };
+}
 function renderPessoas(){
   const q=($("#searchPessoas").value||"").toLowerCase();
   const days=visibleDays();
