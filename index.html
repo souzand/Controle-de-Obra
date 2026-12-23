@@ -1932,7 +1932,7 @@ function renderMovimentacao(){
     (isOverhead(a)-isOverhead(b)) || a.nome.localeCompare(b.nome));
   const obraSel=filtroObra.value;
   filtroObra.innerHTML=`<option value="">Overhead e todas as obras</option>`+
-    obrasOrdenadas.map(o=>`<option value="${o.id}" ${o.id===obraSel?"selected":""}>${esc(o.nome)}</option>`).join("");
+    obrasOrdenadas.map(o=>`<option value="${o.id}" ${o.id===obraSel?"selected":""}>${esc(nomeObra(o))}</option>`).join("");
   if(supabaseClient && currentUser && migrationPendingFinanceiro){
     el.innerHTML=`<div class="empty"><h3>Falta ativar a Movimentação no banco</h3>
       <p>Rode o arquivo <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code>
@@ -2049,7 +2049,7 @@ async function openMovimentacaoForm(id=null){
       </div></div>
     <div class="field full"><label for="f_mov_obra">Overhead ou obra *</label>
       <select id="f_mov_obra" name="obra_id" required>
-        ${obrasOrdenadas.map(o=>`<option value="${o.id}" ${o.id===obraSel?"selected":""}>${esc(o.nome)}${!isOverhead(o)&&o.status!=="andamento"?" — "+(STATUS[o.status]||o.status):""}</option>`).join("")}
+        ${obrasOrdenadas.map(o=>`<option value="${o.id}" ${o.id===obraSel?"selected":""}>${esc(nomeObra(o))}${!isOverhead(o)&&o.status!=="andamento"?" — "+(STATUS[o.status]||o.status):""}</option>`).join("")}
       </select>
       <span class="hint">Entrada e saída só para obra <strong>em andamento</strong> (e Overhead). Planejada, pausada e concluída aparecem na lista, mas não aceitam lançamento.</span></div>
     <div class="field full"><label for="f_mov_categoria">Categoria *</label>
