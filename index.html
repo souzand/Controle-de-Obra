@@ -1127,6 +1127,102 @@ async function copiarEscalaGrupo(){
   </div>`);
 }
 
+/* ---------- Alocação vira lançamento automático ---------- */
+function valorPadraoDia(tabela,rec){
+  if(!rec) return 0;
+  if(tabela==="subcontratados") return 0; // manual, sem padrão
+  return String(rec.categoria||"").toLowerCase()==="runner" ? 250 : 320;
+}
+function tercaSeguinte(diaIso){
+  const d=parseDate(diaIso); if(!d) return diaIso;
+  const dow=(d.getDay()+6)%7; // segunda=0 ... domingo=6
+  return iso(addDays(d,(6-dow)+2)); // terça depois do domingo da semana
+}
+const filaSyncLanc=new Map(); let filaSyncTimer=null;
+function agendarSyncLancamentos(allocs){
+  for(const a of allocs||[]){
+    if(!a) continue;
+    const tabela=a.subcontratado_id?"subcontratados":"pessoas";
+    const id=a.subcontratado_id||a.pessoa_id;
+    if(!id||!a.data_inicio||!a.data_fim) continue;
+    const chave=tabela+"|"+id;
+    const atual=filaSyncLanc.get(chave)||{tabela,id,inicio:a.data_inicio,fim:a.data_fim};
+    atual.inicio=atual.inicio<a.data_inicio?atual.inicio:a.data_inicio;
+    atual.fim=atual.fim>a.data_fim?atual.fim:a.data_fim;
+    filaSyncLanc.set(chave,atual);
+  }
+  clearTimeout(filaSyncTimer);
+  filaSyncTimer=setTimeout(()=>{ sincronizarLancamentos().catch(e=>console.error(e)); },700);
+}
+async function sincronizarLancamentos(){
+  const itens=[...filaSyncLanc.values()]; filaSyncLanc.clear();
+  if(supabaseClient && currentUser && (migrationPendingCash||migrationPendingFinanceiro)) return;
+  for(const {tabela,id,inicio,fim} of itens){
+    const rec=data[tabela].find(x=>x.id===id);
+    // desejados: um lançamento por dia alocado, sem bloqueio
+    const desejados=new Map();
+    let dia=inicio, guarda=0;
+    while(dia<=fim && guarda++<366){
+      const allocs=tabela==="subcontratados"?allocsSubOn(id,dia):allocsOn(id,dia);
+      const bloqueado=(tabela==="subcontratados"?blocksSubOn(id,dia):blocksOn(id,dia))
+        .some(b=>b.pessoa_id||b.subcontratado_id);
+      if(!bloqueado){
+        for(const a of allocs){
+          const valorDia=a.valor_dia!=null?Number(a.valor_dia):valorPadraoDia(tabela,rec);
+          if(!(valorDia>0)) continue;
+          const valor=periodoDe(a)==="dia_todo"?valorDia:valorDia/2;
+          desejados.set(a.obra_id+"|"+dia+"|"+periodoDe(a),{
+            obra_id:a.obra_id,data:dia,valor,alocacao_id:a.id,periodo:periodoDe(a)});
+        }
+      }
+      dia=addDaysIso(dia,1);
+    }
+    const existentes=(data.lancamentos||[]).filter(l=>l.alocacao_id &&
+      (tabela==="subcontratados"?l.subcontratado_id===id:l.pessoa_id===id) &&
+      l.data>=inicio && l.data<=fim);
+    const usados=new Set();
+    for(const [chave,des] of desejados){
+      const ex=existentes.find(l=>!usados.has(l.id) &&
+        l.obra_id===des.obra_id && l.data===des.data &&
+        Math.abs(Number(l.valor)-(des.valor))<0.005) ||
+        existentes.find(l=>!usados.has(l.id) && l.data===des.data && l.obra_id===des.obra_id);
+      const payload={
+        obra_id:des.obra_id,tipo:"saida",
+        categoria:(rec&&rec.categoria)||(tabela==="subcontratados"?"SubContratados":"Mão de Obra"),
+        valor:des.valor,data:des.data,
+        data_vencimento:tercaSeguinte(des.data),
+        competencia:des.data.slice(0,7),
+        pessoa_id:tabela==="pessoas"?id:null,
+        subcontratado_id:tabela==="subcontratados"?id:null,
+        alocacao_id:des.alocacao_id,
+        descricao:`${tabela==="subcontratados"?"Subcontratado":"Mão de obra"} — ${rec?rec.nome:""} — ${fmt(des.data)} (${PERIODOS[des.periodo]})`,
+        valor_extra:false
+      };
+      if(ex){
+        usados.add(ex.id);
+        if(Number(ex.valor_baixado||0)>0 || ex.manual) continue; // baixado/manual: não mexe
+        const mudou=ex.obra_id!==payload.obra_id||Number(ex.valor)!==payload.valor||
+          ex.data_vencimento!==payload.data_vencimento||ex.competencia!==payload.competencia||
+          ex.alocacao_id!==payload.alocacao_id||ex.categoria!==payload.categoria;
+        if(mudou) await persist("lancamentos",{...ex,...payload});
+      }else{
+        await persist("lancamentos",{id:uid(),...payload,valor_baixado:0,manual:false,
+          arquivo_path:null,arquivo_nome:null,arquivo_tipo:null,arquivo_tamanho:null});
+      }
+    }
+    for(const ex of existentes){
+      if(usados.has(ex.id)) continue;
+      if(Number(ex.valor_baixado||0)>0){
+        notice(`⚠️ Um lançamento de <strong>${esc(rec?rec.nome:"")}</strong> (${fmt(ex.data)}, ${money(ex.valor)}) já foi baixado no Cash Flow e não foi alterado/removido pela mudança de alocação.`,"err");
+        continue;
+      }
+      if(ex.manual) continue;
+      await removeRecord("lancamentos",ex.id);
+    }
+  }
+  render();
+}
+
 /* ---------- Persistência: Supabase ou local ---------- */
 async function loadFromSupabase(){
   // Aceita convite pendente para o meu e-mail (liga o acesso à minha conta)
@@ -1197,6 +1293,7 @@ function canEdit(){ return myRole!=="leitor"; }
 async function persist(table, record){
   const anteriorAloc=table==="alocacoes"
     ? data.alocacoes.find(r=>r.id===record.id) : null;
+  const bloqueioSync=table==="bloqueios" ? record : null;
   if(supabaseClient && !currentUser){
     throw new Error("Faça login primeiro (botão Entrar no aviso no topo) para salvar no Supabase.");
   }
@@ -1212,13 +1309,17 @@ async function persist(table, record){
     const i=data[table].findIndex(r=>r.id===saved.id);
     if(i>=0) data[table][i]=saved; else data[table].push(saved);
     await loadHistorico();
-    if(table==="alocacoes") agendarVerificacaoWhats([anteriorAloc,saved]);
+    if(table==="alocacoes"){ agendarVerificacaoWhats([anteriorAloc,saved]); agendarSyncLancamentos([anteriorAloc,saved]); }
+    if(bloqueioSync) agendarSyncLancamentos(data.alocacoes.filter(a=>
+      (bloqueioSync.pessoa_id?a.pessoa_id===bloqueioSync.pessoa_id:
+       bloqueioSync.subcontratado_id?a.subcontratado_id===bloqueioSync.subcontratado_id:true) &&
+      overlaps(a.data_inicio,a.data_fim,bloqueioSync.data_inicio,bloqueioSync.data_fim)));
     return saved;
   }
   const i=data[table].findIndex(r=>r.id===record.id);
   if(i>=0) data[table][i]=record; else data[table].push(record);
   saveLocal();
-  if(table==="alocacoes") agendarVerificacaoWhats([anteriorAloc,record]);
+  if(table==="alocacoes"){ agendarVerificacaoWhats([anteriorAloc,record]); agendarSyncLancamentos([anteriorAloc,record]); }
   return record;
 }
 async function removeRecord(table,id){
@@ -1249,7 +1350,7 @@ async function removeRecord(table,id){
   if(table==="obras") data.lancamentos=(data.lancamentos||[]).filter(l=>l.obra_id!==id);
   if(!supabaseClient || !currentUser) saveLocal();
   else await loadHistorico();
-  if(removidaAloc) agendarVerificacaoWhats([removidaAloc]);
+  if(removidaAloc){ agendarVerificacaoWhats([removidaAloc]); agendarSyncLancamentos([removidaAloc]); }
 }
 async function deleteRecord(table,id,label){
   if(supabaseClient && !currentUser){ alert("Faça login primeiro para alterar os dados do Supabase."); return; }
@@ -2121,6 +2222,11 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
       <button class="btn small" type="button" onclick="createObraFromAlloc()">+ Nova obra</button></div>
     ${field("Primeiro dia *","data_inicio",start,"date","required")}
     ${field("Último dia *","data_fim",end,"date","required")}
+    <div class="field"><label for="f_valor_dia">Valor do dia (US$)</label>
+      <input id="f_valor_dia" name="valor_dia" type="number" min="0" step="0.01"
+        value="${a?.valor_dia!=null?a.valor_dia:(isSub?"":valorPadraoDia("pessoas",subjects.find(x=>x.id===selSubject)))}"
+        placeholder="${isSub?"informe o valor do dia":"320 (Runner 250)"}">
+      <span class="hint">${isSub?"Sem valor padrão: informe o valor do dia do subcontratado.":"Padrão US$ 320/dia (Runner US$ 250)."} Meio dia lança metade; vira saída a pagar na Movimentação, vencendo na terça da semana seguinte.</span></div>
     <div class="field full"><label>Período *</label>
       <div class="toggle-row" style="grid-template-columns:1fr 1fr 1fr">
         <button class="toggle-btn" id="periodoManha" type="button">🌅 Manhã</button>
@@ -2234,6 +2340,8 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     if(migrationPendingPacote) delete rec.periodo;
     if(!migrationPendingBloqueios) Object.assign(rec,periodoHoras(periodo));
     if(!migrationPendingFinanceiro) rec.hora_extra=Number(a?.hora_extra||0);
+    if(!(supabaseClient && currentUser && migrationPendingCash))
+      rec.valor_dia=v.valor_dia===""?null:Number(v.valor_dia);
     try{
       const comp=complementarOf(v);
       if(comp && comp.data_inicio===v.data_inicio && comp.data_fim===v.data_fim){

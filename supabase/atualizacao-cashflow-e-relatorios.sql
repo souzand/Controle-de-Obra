@@ -95,3 +95,7 @@ create policy "equipe edita transferencias" on public.transferencias_contas
   using (public.pode_editar_dados(owner_id))
   with check (public.pode_editar_dados(owner_id));
 grant select, insert, update, delete on public.transferencias_contas to authenticated;
+
+-- 8) Lançamento automático editado na mão (ex.: hora extra somada no valor)
+--    não é sobrescrito pela sincronização da alocação.
+alter table public.lancamentos add column if not exists manual boolean not null default false;
