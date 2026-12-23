@@ -2518,8 +2518,8 @@ function renderRelatorios(){
          <a href="#" onclick="openObraReport('${o.id}');return false"><strong>${esc(nomeObra(o))}</strong></a>
          <span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>`,
         [`⬆️ ${money(soma(ent))} · ⬇️ ${money(soma(sai))}`,
-         `recebido ${money(baixado(ent))} · pago ${money(baixado(sai))}`,
-         `a receber ${money(abertoSoma(ent))} · a pagar ${money(abertoSoma(sai))}`],true);
+         `⬆️ ${money(baixado(ent))} · ⬇️ ${money(baixado(sai))}`,
+         `⬆️ ${money(abertoSoma(ent))} · ⬇️ ${money(abertoSoma(sai))}`],true);
       if(aberta){
         for(const tipo of ["entrada","saida"]){
           const doTipo=ls.filter(l=>l.tipo===tipo);
@@ -2535,8 +2535,8 @@ function renderRelatorios(){
       }
       html+=linha(`<strong>${esc(nomeObra(o))} Total</strong>`,
         [`⬆️ ${money(soma(ent))} · ⬇️ ${money(soma(sai))}`,
-         `recebido ${money(baixado(ent))} · pago ${money(baixado(sai))}`,
-         `a receber ${money(abertoSoma(ent))} · a pagar ${money(abertoSoma(sai))}`],true);
+         `⬆️ ${money(baixado(ent))} · ⬇️ ${money(baixado(sai))}`,
+         `⬆️ ${money(abertoSoma(ent))} · ⬇️ ${money(abertoSoma(sai))}`],true);
       return html;
     }).join("")}
   </div>`;})():""}`;
