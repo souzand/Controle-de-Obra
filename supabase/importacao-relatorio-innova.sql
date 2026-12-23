@@ -570,7 +570,8 @@ begin
     select gen_random_uuid(),v_owner,'Troca de Óleo' where not exists
     (select 1 from public.categorias_financeiras where owner_id=v_owner and lower(nome)=lower('Troca de Óleo'));
   insert into public.contas_bancarias(id,owner_id,nome,saldo_inicial) values(gen_random_uuid(),v_owner,'Cash',0);
-  insert into public.contas_bancarias(id,owner_id,nome,saldo_inicial) values(gen_random_uuid(),v_owner,'Art Lux',0);
+  insert into public.contas_bancarias(id,owner_id,nome,saldo_inicial) values(gen_random_uuid(),v_owner,'Art Lux',61.57);
+  insert into public.contas_bancarias(id,owner_id,nome,saldo_inicial) values(gen_random_uuid(),v_owner,'Apple Cash',0);
   insert into public.contas_bancarias(id,owner_id,nome,saldo_inicial,ativo) values(gen_random_uuid(),v_owner,'Pago-Anterior',9973,false);
   insert into public.contas_bancarias(id,owner_id,nome,saldo_inicial) values(gen_random_uuid(),v_owner,'BofA',0);
   insert into public.contas_bancarias(id,owner_id,nome,saldo_inicial) values(gen_random_uuid(),v_owner,'BofA - Sec',0);
