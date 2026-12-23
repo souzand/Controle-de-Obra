@@ -348,11 +348,15 @@ data.lancamentos = data.lancamentos || [];
 data.categorias_financeiras = data.categorias_financeiras || [];
 data.subcontratados = data.subcontratados || [];
 data.envios_whatsapp = data.envios_whatsapp || [];
+data.contas_bancarias = data.contas_bancarias || [];
+data.baixas = data.baixas || [];
+data.transferencias_contas = data.transferencias_contas || [];
 let migrationPendingBloqueios = false;
 let migrationPendingFinanceiro = false;
 let migrationPendingUpload = false;
 let migrationPendingPacote = false; // períodos/subcontratados/valores
 let migrationPendingWhats = false; // registro de envios de WhatsApp
+let migrationPendingCash = false; // cash flow / relatórios / categoria / ponto
 let boardSubject = "pessoas";       // pessoas | subcontratados
 let boardSortDay = null;            // dia (iso) ordenado por obra, ou null = ordem manual
 let allocFormContext = null;      // para voltar à alocação depois de criar obra
@@ -626,8 +630,12 @@ function renderBoard(){
   $("#boardSubsBtn").className="btn"+(isSub?" primary":"");
   $("#orderByPersonBtn").style.display=boardSortDay?"":"none";
 
-  let subjects=(isSub ? (data.subcontratados||[]).filter(x=>x.ativo!==false)
-                      : data.pessoas.filter(p=>p.ativo!==false)).sort(ordemManual);
+  const temEncaixeSemana=(tabela,id)=>days.some(d=>
+    (tabela==="subcontratados"?allocsSubOn(id,iso(d)):allocsOn(id,iso(d))).length>0);
+  let subjects=(isSub ? (data.subcontratados||[])
+                      : data.pessoas)
+    .filter(x=>x.ativo!==false || temEncaixeSemana(isSub?"subcontratados":"pessoas",x.id))
+    .sort(ordemManual);
   const allocsOf=(id,dayIso)=>isSub?allocsSubOn(id,dayIso):allocsOn(id,dayIso);
   if(boardSortDay && days.some(d=>iso(d)===boardSortDay)){
     const chave=subj=>{
@@ -675,6 +683,11 @@ function renderBoard(){
           <span>por ${esc(b.criado_por_email||"equipe")}</span></div>`).join("");
       const presetBase=isSub?`{subcontratado_id:'${subj.id}'}`:"null";
       if(!list.length && !blocks.length){
+        if(subj.data_inicio && dayIso<subj.data_inicio){
+          return `<td class="cell ${dayIso===todayIso?"today":""}">
+            <div class="blocked"><b>🚫 Antes do início</b>
+            <span>${esc(subj.nome)} começa em ${fmt(subj.data_inicio)}</span></div></td>`;
+        }
         return `<td class="cell ${dayIso===todayIso?"today":""}">
           <button class="empty-cell" onclick="openAllocForm(null,${isSub?"null":"'"+subj.id+"'"},'${dayIso}',null,${presetBase})">Livre<small>clique para encaixar</small></button></td>`;
       }
@@ -1131,7 +1144,7 @@ async function loadFromSupabase(){
   const mine=members.find(x=>x.member_user_id===currentUser.id && x.owner_id!==currentUser.id);
   workspaceOwnerId=mine ? mine.owner_id : currentUser.id;
   myRole=mine ? mine.papel : "dono";
-  const [p,o,a,b,l,c,u,sub,env]=await Promise.all([
+  const [p,o,a,b,l,c,u,sub,env,ct,bx,tr]=await Promise.all([
     supabaseClient.from("pessoas").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
     supabaseClient.from("obras").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
     supabaseClient.from("alocacoes").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
@@ -1140,7 +1153,10 @@ async function loadFromSupabase(){
     supabaseClient.from("categorias_financeiras").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
     supabaseClient.from("lancamentos").select("arquivo_path").limit(1),
     supabaseClient.from("subcontratados").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
-    supabaseClient.from("envios_whatsapp").select("*").eq("owner_id",workspaceOwnerId).order("created_at",{ascending:false}).limit(500)
+    supabaseClient.from("envios_whatsapp").select("*").eq("owner_id",workspaceOwnerId).order("created_at",{ascending:false}).limit(500),
+    supabaseClient.from("contas_bancarias").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
+    supabaseClient.from("baixas").select("*").eq("owner_id",workspaceOwnerId).order("data_baixa",{ascending:false}),
+    supabaseClient.from("transferencias_contas").select("*").eq("owner_id",workspaceOwnerId).order("data",{ascending:false})
   ]);
   const err=p.error||o.error||a.error;
   if(err) throw err;
@@ -1149,18 +1165,23 @@ async function loadFromSupabase(){
   migrationPendingUpload=!!u.error;
   migrationPendingPacote=!!sub.error;
   migrationPendingWhats=!!env.error;
+  migrationPendingCash=!!(ct.error||bx.error||tr.error);
   data={pessoas:p.data||[],obras:o.data||[],alocacoes:a.data||[],
     bloqueios:b.error?[]:(b.data||[]),
     lancamentos:l.error?[]:(l.data||[]),
     categorias_financeiras:c.error?[]:(c.data||[]),
     subcontratados:sub.error?[]:(sub.data||[]),
-    envios_whatsapp:env.error?[]:(env.data||[])};
+    envios_whatsapp:env.error?[]:(env.data||[]),
+    contas_bancarias:ct.error?[]:(ct.data||[]),
+    baixas:bx.error?[]:(bx.data||[]),
+    transferencias_contas:tr.error?[]:(tr.data||[])};
   const warnings=[];
   if(b.error) warnings.push("para usar <strong>bloqueio de dia</strong> e <strong>períodos na alocação</strong>, rode <code>supabase/atualizacao-bloqueios-e-horarios.sql</code>");
   if(l.error||c.error) warnings.push("para usar a <strong>Movimentação</strong> e a <strong>hora extra</strong>, rode <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code>");
   else if(migrationPendingUpload) warnings.push("para anexar <strong>foto/PDF</strong> nos lançamentos, rode <code>supabase/atualizacao-upload-lancamentos.sql</code>");
   if(sub.error) warnings.push("para usar <strong>períodos, subcontratados e valores</strong>, rode <code>supabase/atualizacao-periodos-e-subcontratados.sql</code>");
   else if(env.error) warnings.push("para o <strong>WhatsApp lembrar quem já foi avisado</strong> (e perguntar ao alterar o local), rode de novo <code>supabase/atualizacao-periodos-e-subcontratados.sql</code>");
+  if(ct.error||bx.error||tr.error) warnings.push("para <strong>Conta Cash Flow, categoria, data de início e relatórios</strong>, rode <code>supabase/atualizacao-cashflow-e-relatorios.sql</code>");
   if(warnings.length){
     notice("⚠️ Falta ativar no banco: "+warnings.join("; ")+" no SQL Editor do Supabase e recarregue a página.","err");
   }
@@ -1878,13 +1899,28 @@ function field(label,name,value="",type="text",extra=""){
 }
 function formData(form){ return Object.fromEntries(new FormData(form).entries()); }
 
+function campoCategoria(valor){
+  const cats=[...new Set([...CATEGORIAS_MOVIMENTACAO,
+    ...(data.categorias_financeiras||[]).map(c=>c.nome),
+    ...(valor?[valor]:[])])];
+  return `<div class="field"><label for="f_categoria">Categoria</label>
+    <select id="f_categoria" name="categoria">
+      <option value="" ${!valor?"selected":""}>— sem categoria —</option>
+      ${cats.map(c=>`<option value="${esc(c)}" ${c===valor?"selected":""}>${esc(c)}</option>`).join("")}
+    </select><span class="hint">Mesma lista da Movimentação. “Runner” paga US$ 250/dia; as demais, US$ 320/dia.</span></div>`;
+}
 function openPessoaForm(id=null){
   const p=id?pessoa(id):{nome:"",funcao:"",telefone:"",observacoes:"",ativo:true};
   openModal(`<h2>${id?"Editar pessoa":"Nova pessoa"}</h2><p class="sub">Quem vai trabalhar nas obras.</p>
   <form id="pessoaForm"><div class="form">
     ${field("Nome *","nome",p.nome,"text","required")}
     ${field("Função","funcao",p.funcao,"text",'placeholder="Pedreiro, ajudante, pintor…"')}
+    ${campoCategoria(p.categoria)}
+    ${field("Data de início","data_inicio",p.data_inicio||"","date")}
     ${campoTelefone(p.telefone)}
+    ${field("E-mail do Registro de Ponto","email_ponto",p.email_ponto||"","email",'placeholder="e-mail Google que usa no ponto"')}
+    <div class="field"><label class="check"><input type="checkbox" name="precisa_ponto" ${p.precisa_ponto?"checked":""}> Precisa bater ponto</label>
+      <span class="hint">Marcado, o app confere se o ponto foi batido e se o local bate com o encaixe do dia.</span></div>
     <div class="field"><label class="check"><input type="checkbox" name="no_grupo_whatsapp" ${p.no_grupo_whatsapp?"checked":""} ${supabaseClient&&currentUser&&migrationPendingWhats?"disabled":""}> Participante do grupo do WhatsApp</label>
       <span class="hint">${supabaseClient&&currentUser&&migrationPendingWhats?"Rode de novo o SQL de períodos/subcontratados para liberar esta caixinha.":"Só quem estiver marcado entra na mensagem “Escala no grupo” da Semana."}</span></div>
     <div class="field full"><label for="f_observacoes">Observações</label>
@@ -1900,6 +1936,12 @@ function openPessoaForm(id=null){
       if(!migrationPendingPacote && p.ordem!=null) recPessoa.ordem=p.ordem;
       if(!(supabaseClient && currentUser && migrationPendingWhats))
         recPessoa.no_grupo_whatsapp=!!v.no_grupo_whatsapp;
+      if(!(supabaseClient && currentUser && migrationPendingCash)){
+        recPessoa.categoria=v.categoria||null;
+        recPessoa.data_inicio=v.data_inicio||null;
+        recPessoa.email_ponto=v.email_ponto.trim().toLowerCase()||null;
+        recPessoa.precisa_ponto=!!v.precisa_ponto;
+      }
       await persist("pessoas",recPessoa);
       closeModal(); notice("Pessoa salva.","ok"); render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
@@ -1918,6 +1960,8 @@ function openSubForm(id=null){
   <p class="sub">Empresa ou pessoa contratada para fazer o trabalho. O valor a pagar você informa ao adicioná-lo a uma obra; total, pago e restante somam sozinhos.</p>
   <form id="subForm"><div class="form">
     ${field("Nome *","nome",x.nome,"text","required")}
+    ${campoCategoria(x.categoria)}
+    ${field("Data de início","data_inicio",x.data_inicio||"","date")}
     ${campoTelefone(x.telefone)}
     ${field("Documento","documento",x.documento,"text",'placeholder="EIN, SSN, licença…"')}
     <div class="field full"><label for="f_descricao">Descrição</label>
@@ -1933,6 +1977,10 @@ function openSubForm(id=null){
         documento:v.documento.trim(),descricao:v.descricao.trim()};
       if(x.ordem!=null) rec.ordem=x.ordem;
       if(x.ativo!==undefined) rec.ativo=x.ativo;
+      if(!(supabaseClient && currentUser && migrationPendingCash)){
+        rec.categoria=v.categoria||null;
+        rec.data_inicio=v.data_inicio||null;
+      }
       await persist("subcontratados",rec);
       closeModal(); notice("Subcontratado salvo.","ok"); render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
