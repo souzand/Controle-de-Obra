@@ -983,7 +983,6 @@ function renderPessoas(){
       ${p.observacoes?`<p>${esc(p.observacoes)}</p>`:""}
       <div class="chips">
         <span class="chip">${free} dia(s) livre(s) nesta semana</span>
-        ${obrasSemana.map(n=>`<span class="chip">🏠 ${esc(n)}</span>`).join("")}
       </div>
       <div class="card-actions">
         <button class="btn small" onclick="openPessoaForm('${p.id}')">Editar</button>
