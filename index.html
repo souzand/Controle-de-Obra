@@ -1973,6 +1973,7 @@ function openTransferForm(){
 }
 
 /* ---------- Relatórios ---------- */
+let relatorioAtivo="competencia";
 function barraGrafico(rotulo,valor,maximo,classe){
   const pct=maximo>0?Math.max(2,Math.round(Math.abs(valor)/maximo*100)):0;
   return `<div style="display:flex;gap:10px;align-items:center;padding:5px 0">
@@ -2050,27 +2051,31 @@ function renderRelatorios(){
     <div><b class="money-out">${money(aPagar)}</b><span>A pagar em aberto</span></div>
     <div><b class="${saldoContas>=0?"money-in":"money-out"}">${money(saldoContas)}</b><span>Saldo em contas</span></div>
   </div>
-  <div class="relatorio" style="margin:14px 16px 0">
+  <div class="tabs" style="margin:16px 16px 0">
+    ${[["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"]]
+      .map(([v,r])=>`<button class="tab ${relatorioAtivo===v?"active":""}" type="button" onclick="relatorioAtivo='${v}';renderRelatorios()">${r}</button>`).join("")}
+  </div>
+  ${relatorioAtivo==="competencia"?`<div class="relatorio" style="margin:14px 16px 0">
     <p style="font-size:15px"><strong>📈 Receita × custo por competência</strong></p>
     ${comps.length?comps.map(([comp,v])=>
       barraGrafico(comp+" receita",v.receita,maxComp,"money-in")+
       barraGrafico(comp+" custo",v.custo,maxComp,"money-out")).join("")
       :'<p class="hint">Sem lançamentos no período.</p>'}
-  </div>
-  <div class="relatorio" style="margin:14px 16px 0">
+  </div>`:""}
+  ${relatorioAtivo==="obras"?`<div class="relatorio" style="margin:14px 16px 0">
     <p style="font-size:15px"><strong>🏠 Lucro por obra</strong> <span class="hint">(mais lucrativas primeiro; prejuízo no fim)</span></p>
     ${porObra.length?porObra.map(x=>
       barraGrafico(nomeObra(x.o),x.lucro,maxObra,x.lucro>=0?"money-in":"money-out")+
       `<p class="hint" style="margin:0 0 6px 160px">receita ${money(x.receita)} · custo ${money(x.custo)} · margem ${x.margem==null?"—":x.margem.toFixed(1).replace(".",",")+"%"}</p>`
     ).join(""):'<p class="hint">Sem lançamentos em obras no período.</p>'}
-  </div>
-  <div class="relatorio" style="margin:14px 16px 0">
+  </div>`:""}
+  ${relatorioAtivo==="pessoas"?`<div class="relatorio" style="margin:14px 16px 0">
     <p style="font-size:15px"><strong>👷 Custo por pessoa / subcontratado</strong></p>
     ${pessoasCusto.length?pessoasCusto.map(([nome,v])=>
       barraGrafico(nome,v,Math.max(...pessoasCusto.map(x=>x[1])),"money-out")).join("")
       :'<p class="hint">Sem custo de mão de obra lançado no período.</p>'}
-  </div>
-  <div class="relatorio" style="margin:14px 16px 16px">
+  </div>`:""}
+  ${relatorioAtivo==="vencimentos"?`<div class="relatorio" style="margin:14px 16px 16px">
     <p style="font-size:15px"><strong>⏳ A receber e próximos vencimentos a pagar</strong>
     <span class="hint">(só valores em aberto, incluindo parciais; subcontratado cuja obra já foi recebida aparece como prioridade)</span></p>
     ${vencimentos.length?vencimentos.map(l=>{
@@ -2080,7 +2085,7 @@ function renderRelatorios(){
       <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · vence ${fmt(l.data_vencimento||l.data)}${l.competencia?" · competência "+esc(l.competencia):""}</small></div>
       <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`;
     }).join(""):'<p class="hint">Nada em aberto. 🎉</p>'}
-  </div>`;
+  </div>`:""}`;
 }
 
 function renderMovimentacao(){
