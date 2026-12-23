@@ -164,6 +164,7 @@
     <button class="tab" data-view="subcontratados" type="button">🤝 Subcontratados</button>
     <button class="tab" data-view="prazos" type="button">⏳ Prazos</button>
     <button class="tab" data-view="movimentacao" type="button">💰 Movimentação</button>
+    <button class="tab" data-view="cashflow" type="button">🏦 Conta Cash Flow</button>
     <button class="tab" data-view="equipe" type="button">🔑 Acesso da equipe</button>
     <button class="tab" data-view="historico" type="button">🕘 Histórico</button>
   </nav>
@@ -283,6 +284,19 @@
         <button class="btn primary" id="newMovBtn" type="button">+ Novo lançamento</button>
       </div>
       <div id="movimentacaoList"></div>
+    </div>
+  </section>
+
+  <section id="view-cashflow" style="display:none">
+    <div class="panel">
+      <div class="panel-head">
+        <div><h2>Conta Cash Flow</h2>
+        <p>Contas e bancos com saldo. É aqui que se dá baixa nos lançamentos da Movimentação — inclusive vários de uma vez e baixa parcial.</p></div>
+        <div class="spacer"></div>
+        <button class="btn" id="newTransferBtn" type="button">⇄ Transferir entre contas</button>
+        <button class="btn primary" id="newContaBtn" type="button">+ Nova conta</button>
+      </div>
+      <div id="cashflowList"></div>
     </div>
   </section>
 
@@ -557,6 +571,8 @@ function bindEvents(){
   $("#boardSubsBtn").onclick=()=>{ boardSubject="subcontratados"; renderBoard(); };
   $("#orderByPersonBtn").onclick=()=>{ boardSortDay=null; renderBoard(); };
   $("#newMovBtn").onclick=()=>openMovimentacaoForm();
+  $("#newContaBtn").onclick=()=>openContaForm();
+  $("#newTransferBtn").onclick=()=>openTransferForm();
   $("#movFiltroObra").onchange=()=>{ movLimit=100; renderMovimentacao(); };
   $("#movFiltroTipo").onchange=()=>{ movLimit=100; renderMovimentacao(); };
   $("#movBusca").oninput=()=>{ movLimit=100; renderMovimentacao(); };
@@ -564,7 +580,7 @@ function bindEvents(){
 
 function render(){
   $$(".tab").forEach(t=>t.classList.toggle("active",t.dataset.view===view));
-  ["semana","obras","pessoas","subcontratados","prazos","movimentacao","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
+  ["semana","obras","pessoas","subcontratados","prazos","movimentacao","cashflow","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
   const badge=$("#modeBadge");
   if(supabaseClient && currentUser){
     badge.innerHTML=`<span class="dot on"></span><span>Conectado · ${esc(currentUser.email||"")} · ${esc(myRole)}</span>`;
@@ -576,7 +592,7 @@ function render(){
     badge.innerHTML=`<span class="dot"></span><span>Sem conexão com o banco de dados</span>`;
     $("#logoutBtn").style.display="none";
   }
-  renderStats(); renderBoard(); renderObras(); renderPessoas(); renderSubcontratados(); renderPrazos(); renderMovimentacao(); renderEquipe(); renderHistorico();
+  renderStats(); renderBoard(); renderObras(); renderPessoas(); renderSubcontratados(); renderPrazos(); renderMovimentacao(); renderCashFlow(); renderEquipe(); renderHistorico();
 }
 
 function renderStats(){
@@ -1670,6 +1686,186 @@ async function baixarArquivoLancamento(id){
 /* Aba Movimentação: lista de entradas/saídas (Overhead + obras).
    Mostra 100 registros por vez para a tela não pesar, mesmo com
    vários botões em cada registro. */
+/* ---------- Conta Cash Flow ---------- */
+function saldoConta(conta){
+  let saldo=Number(conta.saldo_inicial||0);
+  for(const b of data.baixas||[]){
+    if(b.conta_id!==conta.id) continue;
+    const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
+    if(!l) continue;
+    saldo+=l.tipo==="entrada"?Number(b.valor):-Number(b.valor);
+  }
+  for(const t of data.transferencias_contas||[]){
+    if(t.conta_origem_id===conta.id) saldo-=Number(t.valor);
+    if(t.conta_destino_id===conta.id) saldo+=Number(t.valor);
+  }
+  return saldo;
+}
+function valorAberto(l){ return Math.max(0,Number(l.valor||0)-Number(l.valor_baixado||0)); }
+function renderCashFlow(){
+  const el=$("#cashflowList"); if(!el) return;
+  if(supabaseClient && currentUser && migrationPendingCash){
+    el.innerHTML=`<div class="empty"><h3>Falta ativar a Conta Cash Flow no banco</h3>
+      <p>Rode o arquivo <code>supabase/atualizacao-cashflow-e-relatorios.sql</code>
+      no SQL Editor do Supabase (projeto do Controle de Obra) e recarregue a página.</p></div>`;
+    return;
+  }
+  const contas=(data.contas_bancarias||[]).filter(c=>c.ativo!==false);
+  const abertas=(data.lancamentos||[]).filter(l=>valorAberto(l)>0.004)
+    .sort((x,y)=>String(x.data_vencimento||x.data).localeCompare(String(y.data_vencimento||y.data)));
+  const contaOptions=contas.map(c=>`<option value="${c.id}">${esc(c.nome)}${c.banco?" — "+esc(c.banco):""}</option>`).join("");
+  el.innerHTML=`
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:14px 16px 0">
+    ${contas.length?contas.map(c=>`<div class="relatorio">
+      <p style="font-size:15px">🏦 <strong>${esc(c.nome)}</strong>${c.banco?" · "+esc(c.banco):""}</p>
+      <p style="font-size:22px"><strong class="${saldoConta(c)>=0?"money-in":"money-out"}">${money(saldoConta(c))}</strong></p>
+      <p class="hint">Saldo inicial ${money(c.saldo_inicial)} · saldo = inicial + entradas baixadas − saídas baixadas ± transferências</p>
+      <button class="btn small" type="button" onclick="openContaForm('${c.id}')">Editar conta</button>
+    </div>`).join(""):'<div class="empty"><h3>Nenhuma conta ainda</h3><p>Clique em “+ Nova conta” e informe o saldo inicial.</p></div>'}
+  </div>
+  <div class="relatorio" style="margin:14px 16px 0">
+    <p style="font-size:15px"><strong>⏳ Em aberto</strong> <span class="hint">(${abertas.length} lançamento(s) aguardando baixa — marque vários para baixar de uma vez na mesma conta)</span></p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
+      <div class="field" style="margin:0"><label>Conta da baixa</label><select id="baixaConta">${contaOptions}</select></div>
+      <div class="field" style="margin:0"><label>Data da baixa</label><input type="date" id="baixaData" value="${iso(new Date())}"></div>
+      <button class="btn primary" type="button" onclick="baixarSelecionados()">✔ Baixar selecionados</button>
+    </div>
+    ${abertas.length?abertas.map(l=>`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
+      <input type="checkbox" class="baixa-check" value="${l.id}" aria-label="Selecionar para baixa">
+      <div style="flex:1;min-width:220px"><strong>${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
+        <small style="display:block">${esc(obra(l.obra_id)?.nome||"")} · lançado ${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""}${Number(l.valor_baixado||0)>0?" · já baixado "+money(l.valor_baixado):""}</small></div>
+      <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong>
+      <button class="btn small" type="button" onclick="openBaixaForm('${l.id}')">Baixar…</button>
+    </div>`).join(""):'<p class="hint">Nada em aberto. 🎉</p>'}
+  </div>
+  <div class="relatorio" style="margin:14px 16px 16px">
+    <p style="font-size:15px"><strong>✔ Baixas recentes</strong></p>
+    ${(data.baixas||[]).slice(0,30).map(b=>{
+      const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
+      const c=(data.contas_bancarias||[]).find(x=>x.id===b.conta_id);
+      return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
+        <div style="flex:1;min-width:220px"><strong>${l?(l.tipo==="entrada"?"⬆️":"⬇️")+" "+esc(l.categoria):"lançamento removido"}</strong>${l&&l.descricao?" — "+esc(l.descricao):""}
+        <small style="display:block">baixado em ${fmt(b.data_baixa)} na conta ${esc(c?c.nome:"—")}${b.criado_por_email?" por "+esc(b.criado_por_email):""}</small></div>
+        <strong>${money(b.valor)}</strong>
+        <button class="btn small danger" type="button" onclick="desfazerBaixa('${b.id}')">Desfazer baixa</button>
+      </div>`;}).join("")||'<p class="hint">Nenhuma baixa ainda.</p>'}
+    ${(data.transferencias_contas||[]).length?`<p style="font-size:15px;margin-top:16px"><strong>⇄ Transferências</strong> <span class="hint">(não entram no relatório: não são receita nem despesa)</span></p>
+    ${(data.transferencias_contas||[]).slice(0,20).map(t=>{
+      const o=(data.contas_bancarias||[]).find(x=>x.id===t.conta_origem_id);
+      const d=(data.contas_bancarias||[]).find(x=>x.id===t.conta_destino_id);
+      return `<div style="padding:8px 0;border-top:1px solid var(--line)"><strong>${money(t.valor)}</strong> de ${esc(o?o.nome:"—")} para ${esc(d?d.nome:"—")} em ${fmt(t.data)}${t.descricao?" — "+esc(t.descricao):""}</div>`;
+    }).join("")}`:""}
+  </div>`;
+}
+function openContaForm(id){
+  const c=id?(data.contas_bancarias||[]).find(x=>x.id===id):null;
+  openModal(`<h2>${c?"Editar conta":"Nova conta"}</h2>
+  <form id="contaForm"><div class="form">
+    ${field("Nome da conta *","nome",c?.nome||"","text","required placeholder=\"Ex.: Conta principal\"")}
+    ${field("Banco","banco",c?.banco||"","text","placeholder=\"Ex.: Bank of America\"")}
+    ${field("Saldo inicial (US$) *","saldo_inicial",c?.saldo_inicial??0,"number","required step=0.01")}
+  </div><div class="modal-actions">
+    ${c?`<button class="btn danger" type="button" onclick="desativarConta('${c.id}')">Desativar conta</button>`:""}
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">Salvar conta</button></div></form>`);
+  $("#contaForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    try{
+      await persist("contas_bancarias",{id:c?.id||uid(),nome:v.nome.trim(),banco:v.banco.trim(),
+        saldo_inicial:Number(v.saldo_inicial||0),ativo:true});
+      closeModal(); notice("Conta salva.","ok"); render();
+    }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
+  };
+}
+async function desativarConta(id){
+  const c=(data.contas_bancarias||[]).find(x=>x.id===id); if(!c) return;
+  if(!confirm(`Desativar a conta "${c.nome}"? As baixas já feitas nela continuam no histórico.`)) return;
+  try{ await persist("contas_bancarias",{...c,ativo:false}); closeModal(); render(); }
+  catch(err){ alert("Erro: "+(err.message||err)); }
+}
+async function registrarBaixa(lancamentoId,contaId,valor,dataBaixa){
+  const l=(data.lancamentos||[]).find(x=>x.id===lancamentoId); if(!l) return;
+  const aberto=valorAberto(l);
+  const v=Math.min(Number(valor||0),aberto);
+  if(!(v>0)) return;
+  await persist("baixas",{id:uid(),lancamento_id:lancamentoId,conta_id:contaId,
+    valor:v,data_baixa:dataBaixa||iso(new Date()),
+    criado_por_email:currentUser?.email||null});
+  await persist("lancamentos",{...l,valor_baixado:Number(l.valor_baixado||0)+v});
+}
+async function baixarSelecionados(){
+  const contaId=$("#baixaConta")?.value, dataBaixa=$("#baixaData")?.value;
+  const ids=[...document.querySelectorAll(".baixa-check:checked")].map(x=>x.value);
+  if(!contaId){ alert("Cadastre uma conta primeiro (+ Nova conta)."); return; }
+  if(!ids.length){ alert("Marque pelo menos um lançamento em aberto."); return; }
+  try{
+    for(const id of ids){
+      const l=(data.lancamentos||[]).find(x=>x.id===id);
+      if(l) await registrarBaixa(id,contaId,valorAberto(l),dataBaixa);
+    }
+    notice(`✔ ${ids.length} lançamento(s) baixado(s).`,"ok"); render();
+  }catch(err){ alert("Erro na baixa: "+(err.message||err)); render(); }
+}
+function openBaixaForm(lancamentoId){
+  const l=(data.lancamentos||[]).find(x=>x.id===lancamentoId); if(!l) return;
+  const contas=(data.contas_bancarias||[]).filter(c=>c.ativo!==false);
+  if(!contas.length){ alert("Cadastre uma conta primeiro (+ Nova conta)."); return; }
+  openModal(`<h2>Dar baixa</h2>
+  <p class="sub">${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}${l.descricao?" — "+esc(l.descricao):""}<br>
+  Valor total ${money(l.valor)} · já baixado ${money(l.valor_baixado||0)} · <strong>em aberto ${money(valorAberto(l))}</strong>. Pode baixar só uma parte.</p>
+  <form id="baixaForm"><div class="form">
+    <div class="field"><label>Conta *</label><select name="conta_id" required>
+      ${contas.map(c=>`<option value="${c.id}">${esc(c.nome)}${c.banco?" — "+esc(c.banco):""}</option>`).join("")}</select></div>
+    ${field("Valor da baixa (US$) *","valor",valorAberto(l),"number","required min=0.01 step=0.01")}
+    ${field("Data da baixa *","data_baixa",iso(new Date()),"date","required")}
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">✔ Confirmar baixa</button></div></form>`);
+  $("#baixaForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    try{
+      await registrarBaixa(lancamentoId,v.conta_id,Number(v.valor),v.data_baixa);
+      closeModal(); notice("✔ Baixa registrada.","ok"); render();
+    }catch(err){ alert("Erro na baixa: "+(err.message||err)); }
+  };
+}
+async function desfazerBaixa(id){
+  const b=(data.baixas||[]).find(x=>x.id===id); if(!b) return;
+  if(!confirm("Desfazer esta baixa? O valor volta a ficar em aberto.")) return;
+  try{
+    const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
+    await removeRecord("baixas",id);
+    if(l) await persist("lancamentos",{...l,valor_baixado:Math.max(0,Number(l.valor_baixado||0)-Number(b.valor))});
+    notice("Baixa desfeita.","ok"); render();
+  }catch(err){ alert("Erro: "+(err.message||err)); render(); }
+}
+function openTransferForm(){
+  const contas=(data.contas_bancarias||[]).filter(c=>c.ativo!==false);
+  if(contas.length<2){ alert("Cadastre pelo menos duas contas para transferir."); return; }
+  const opts=contas.map(c=>`<option value="${c.id}">${esc(c.nome)}${c.banco?" — "+esc(c.banco):""}</option>`).join("");
+  openModal(`<h2>Transferir entre contas</h2>
+  <p class="sub">A transferência só move o saldo entre contas — não é receita nem despesa e não entra no relatório.</p>
+  <form id="transferForm"><div class="form">
+    <div class="field"><label>De *</label><select name="conta_origem_id" required>${opts}</select></div>
+    <div class="field"><label>Para *</label><select name="conta_destino_id" required>${opts}</select></div>
+    ${field("Valor (US$) *","valor","","number","required min=0.01 step=0.01")}
+    ${field("Data *","data",iso(new Date()),"date","required")}
+    <div class="field full"><label>Motivo</label><input name="descricao" placeholder="Ex.: cobrir a folha de terça"></div>
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
+    <button class="btn primary" type="submit">⇄ Transferir</button></div></form>`);
+  $("#transferForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    if(v.conta_origem_id===v.conta_destino_id){ alert("Escolha duas contas diferentes."); return; }
+    try{
+      await persist("transferencias_contas",{id:uid(),conta_origem_id:v.conta_origem_id,
+        conta_destino_id:v.conta_destino_id,valor:Number(v.valor),data:v.data,
+        descricao:v.descricao.trim(),criado_por_email:currentUser?.email||null});
+      closeModal(); notice("⇄ Transferência registrada.","ok"); render();
+    }catch(err){ alert("Erro: "+(err.message||err)); }
+  };
+}
+
 function renderMovimentacao(){
   const el=$("#movimentacaoList"); if(!el) return;
   const filtroObra=$("#movFiltroObra"), filtroTipo=$("#movFiltroTipo"), busca=$("#movBusca");
@@ -1741,7 +1937,7 @@ function renderMovimentacao(){
   <div class="fin-list" style="margin:8px 16px 16px;max-height:none;border-top:none">
     ${visiveis.length?visiveis.map(l=>`<div class="fin-row">
       <div class="grow"><strong>${l.tipo==="entrada"?"⬆️ Entrada":"⬇️ Saída"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-        <small>${fmt(l.data)} · ${esc(obra(l.obra_id)?.nome||"obra removida")}${Number(l.valor)>0?" · "+money(l.valor):""}${l.valor_extra?" · valor extra da obra":""}${l.subcontratado_id&&subcontratado(l.subcontratado_id)?" · 🤝 "+esc(subcontratado(l.subcontratado_id).nome):""}${l.criado_por_email?" · lançado por "+esc(l.criado_por_email):""}${l.arquivo_path?` · 📎 ${esc(l.arquivo_nome||"comprovante")} (${formatBytes(l.arquivo_tamanho)})`:""}</small></div>
+        <small>${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""} · ${Number(l.valor_baixado||0)>=Number(l.valor||0)&&Number(l.valor||0)>0?"✅ baixado":Number(l.valor_baixado||0)>0?"◐ baixado "+money(l.valor_baixado)+" · em aberto "+money(Number(l.valor)-Number(l.valor_baixado)):"⏳ em aberto "+money(l.valor)} · ${esc(obra(l.obra_id)?.nome||"obra removida")}${Number(l.valor)>0?" · "+money(l.valor):""}${l.valor_extra?" · valor extra da obra":""}${l.subcontratado_id&&subcontratado(l.subcontratado_id)?" · 🤝 "+esc(subcontratado(l.subcontratado_id).nome):""}${l.criado_por_email?" · lançado por "+esc(l.criado_por_email):""}${l.arquivo_path?` · 📎 ${esc(l.arquivo_nome||"comprovante")} (${formatBytes(l.arquivo_tamanho)})`:""}</small></div>
       ${l.arquivo_path?`<button class="btn small" type="button" onclick="verArquivoLancamento('${l.id}')">📎 Ver</button>
       <button class="btn small" type="button" onclick="baixarArquivoLancamento('${l.id}')">⬇️ Baixar</button>`:""}
       <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
