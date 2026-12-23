@@ -316,8 +316,12 @@
         <div><h2>Relatórios</h2>
         <p>Indicadores da empresa, das obras e dos serviços. Para filtrar, escolha o mês/ano em “Competência de” e “até” (ex.: dez/2026 até jan/2027). Sem preencher, mostra todo o período.</p></div>
         <div class="spacer"></div>
-        <label>Competência de <input type="month" id="relInicio"></label>
-        <label>até <input type="month" id="relFim"></label>
+        <label>Competência de
+          <select id="relInicioMes"></select>
+          <select id="relInicioAno"></select></label>
+        <label>até
+          <select id="relFimMes"></select>
+          <select id="relFimAno"></select></label>
         <button class="btn" id="relLimpar" type="button">Ano atual</button>
       </div>
       <div id="relatoriosList"></div>
@@ -597,14 +601,24 @@ function bindEvents(){
   $("#orderByPersonBtn").onclick=()=>{ boardSortDay=null; renderBoard(); };
   $("#newMovBtn").onclick=()=>openMovimentacaoForm();
   $("#newContaBtn").onclick=()=>openContaForm();
-  $("#relInicio").onchange=renderRelatorios;
-  $("#relFim").onchange=renderRelatorios;
+  const meses=["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
   const anoAtual=new Date().getFullYear();
-  $("#relInicio").value=anoAtual+"-01"; $("#relFim").value=anoAtual+"-12";
-  $("#relLimpar").onclick=()=>{
+  for(const id of ["#relInicioMes","#relFimMes"])
+    $(id).innerHTML=meses.map((m,i)=>`<option value="${String(i+1).padStart(2,"0")}">${m}</option>`).join("");
+  for(const id of ["#relInicioAno","#relFimAno"]){
+    let opts="";
+    for(let ano=anoAtual-5;ano<=anoAtual+2;ano++) opts+=`<option value="${ano}">${ano}</option>`;
+    $(id).innerHTML=opts;
+  }
+  const periodoAnoAtual=()=>{
     const ano=new Date().getFullYear();
-    $("#relInicio").value=ano+"-01"; $("#relFim").value=ano+"-12"; renderRelatorios();
+    $("#relInicioMes").value="01"; $("#relInicioAno").value=String(ano);
+    $("#relFimMes").value="12"; $("#relFimAno").value=String(ano);
   };
+  periodoAnoAtual();
+  for(const id of ["#relInicioMes","#relInicioAno","#relFimMes","#relFimAno"])
+    $(id).onchange=renderRelatorios;
+  $("#relLimpar").onclick=()=>{ periodoAnoAtual(); renderRelatorios(); };
   $("#newTransferBtn").onclick=()=>openTransferForm();
   $("#movFiltroObra").onchange=()=>{ movLimit=100; renderMovimentacao(); };
   $("#movFiltroTipo").onchange=()=>{ movLimit=100; renderMovimentacao(); };
@@ -1969,7 +1983,8 @@ function barraGrafico(rotulo,valor,maximo,classe){
 }
 function renderRelatorios(){
   const el=$("#relatoriosList"); if(!el) return;
-  const ini=$("#relInicio")?.value||"", fim=$("#relFim")?.value||"";
+  const ini=$("#relInicioAno")?$("#relInicioAno").value+"-"+$("#relInicioMes").value:"";
+  const fim=$("#relFimAno")?$("#relFimAno").value+"-"+$("#relFimMes").value:"";
   const noPeriodo=l=>{
     const comp=l.competencia||String(l.data||"").slice(0,7);
     return (!ini||comp>=ini)&&(!fim||comp<=fim);
