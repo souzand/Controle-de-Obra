@@ -174,6 +174,7 @@
     <button class="tab" data-view="prazos" type="button">⏳ Prazos</button>
     <button class="tab" data-view="movimentacao" type="button">💰 Movimentação</button>
     <button class="tab" data-view="cashflow" type="button">🏦 Conta Cash Flow</button>
+    <button class="tab" data-view="relatorios" type="button">📊 Relatórios</button>
     <button class="tab" data-view="equipe" type="button">🔑 Acesso da equipe</button>
     <button class="tab" data-view="historico" type="button">🕘 Histórico</button>
   </nav>
@@ -306,6 +307,20 @@
         <button class="btn primary" id="newContaBtn" type="button">+ Nova conta</button>
       </div>
       <div id="cashflowList"></div>
+    </div>
+  </section>
+
+  <section id="view-relatorios" style="display:none">
+    <div class="panel">
+      <div class="panel-head">
+        <div><h2>Relatórios</h2>
+        <p>Indicadores da empresa, das obras e dos serviços, com filtro de período por competência.</p></div>
+        <div class="spacer"></div>
+        <label>Competência de <input type="month" id="relInicio"></label>
+        <label>até <input type="month" id="relFim"></label>
+        <button class="btn" id="relLimpar" type="button">Todo o período</button>
+      </div>
+      <div id="relatoriosList"></div>
     </div>
   </section>
 
@@ -582,6 +597,9 @@ function bindEvents(){
   $("#orderByPersonBtn").onclick=()=>{ boardSortDay=null; renderBoard(); };
   $("#newMovBtn").onclick=()=>openMovimentacaoForm();
   $("#newContaBtn").onclick=()=>openContaForm();
+  $("#relInicio").onchange=renderRelatorios;
+  $("#relFim").onchange=renderRelatorios;
+  $("#relLimpar").onclick=()=>{ $("#relInicio").value=""; $("#relFim").value=""; renderRelatorios(); };
   $("#newTransferBtn").onclick=()=>openTransferForm();
   $("#movFiltroObra").onchange=()=>{ movLimit=100; renderMovimentacao(); };
   $("#movFiltroTipo").onchange=()=>{ movLimit=100; renderMovimentacao(); };
@@ -590,7 +608,7 @@ function bindEvents(){
 
 function render(){
   $$(".tab").forEach(t=>t.classList.toggle("active",t.dataset.view===view));
-  ["semana","obras","pessoas","subcontratados","prazos","movimentacao","cashflow","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
+  ["semana","obras","pessoas","subcontratados","prazos","movimentacao","cashflow","relatorios","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
   const badge=$("#modeBadge");
   if(supabaseClient && currentUser){
     badge.innerHTML=`<span class="dot on"></span><span>Conectado · ${esc(currentUser.email||"")} · ${esc(myRole)}</span>`;
@@ -602,7 +620,7 @@ function render(){
     badge.innerHTML=`<span class="dot"></span><span>Sem conexão com o banco de dados</span>`;
     $("#logoutBtn").style.display="none";
   }
-  renderStats(); renderBoard(); renderObras(); renderPessoas(); renderSubcontratados(); renderPrazos(); renderMovimentacao(); renderCashFlow(); renderEquipe(); renderHistorico();
+  renderStats(); renderBoard(); renderObras(); renderPessoas(); renderSubcontratados(); renderPrazos(); renderMovimentacao(); renderCashFlow(); renderRelatorios(); renderEquipe(); renderHistorico();
 }
 
 function renderStats(){
@@ -1933,6 +1951,116 @@ function openTransferForm(){
       closeModal(); notice("⇄ Transferência registrada.","ok"); render();
     }catch(err){ alert("Erro: "+(err.message||err)); }
   };
+}
+
+/* ---------- Relatórios ---------- */
+function barraGrafico(rotulo,valor,maximo,classe){
+  const pct=maximo>0?Math.max(2,Math.round(Math.abs(valor)/maximo*100)):0;
+  return `<div style="display:flex;gap:10px;align-items:center;padding:5px 0">
+    <span style="min-width:150px">${esc(rotulo)}</span>
+    <div style="flex:1;background:var(--line);border-radius:6px;height:16px;overflow:hidden">
+      <div class="${classe}" style="height:100%;width:${pct}%;background:currentColor;opacity:.75"></div></div>
+    <strong style="min-width:110px;text-align:right">${money(valor)}</strong></div>`;
+}
+function renderRelatorios(){
+  const el=$("#relatoriosList"); if(!el) return;
+  const ini=$("#relInicio")?.value||"", fim=$("#relFim")?.value||"";
+  const noPeriodo=l=>{
+    const comp=l.competencia||String(l.data||"").slice(0,7);
+    return (!ini||comp>=ini)&&(!fim||comp<=fim);
+  };
+  const lancs=(data.lancamentos||[]).filter(noPeriodo);
+  const receita=lancs.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
+  const custos=lancs.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
+  const lucro=receita-custos;
+  const margem=receita>0?lucro/receita*100:0;
+  const overheadIds=new Set(data.obras.filter(isOverhead).map(o=>o.id));
+  const custoOverhead=lancs.filter(l=>l.tipo==="saida"&&overheadIds.has(l.obra_id))
+    .reduce((t,l)=>t+Number(l.valor||0),0);
+  const maoObra=lancs.filter(l=>l.tipo==="saida"&&
+    ["mão de obra","runner","subcontratados"].includes(String(l.categoria||"").toLowerCase()))
+    .reduce((t,l)=>t+Number(l.valor||0),0);
+  const abertos=(data.lancamentos||[]).filter(l=>valorAberto(l)>0.004);
+  const aReceber=abertos.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+valorAberto(l),0);
+  const aPagar=abertos.filter(l=>l.tipo==="saida").reduce((t,l)=>t+valorAberto(l),0);
+  const saldoContas=(data.contas_bancarias||[]).filter(c=>c.ativo!==false)
+    .reduce((t,c)=>t+saldoConta(c),0);
+  const pct=v=>receita>0?(v/receita*100).toFixed(1).replace(".",",")+"%":"—";
+  // receita x custo por competência
+  const porComp=new Map();
+  for(const l of lancs){
+    const comp=l.competencia||String(l.data||"").slice(0,7);
+    const atual=porComp.get(comp)||{receita:0,custo:0};
+    if(l.tipo==="entrada") atual.receita+=Number(l.valor||0); else atual.custo+=Number(l.valor||0);
+    porComp.set(comp,atual);
+  }
+  const comps=[...porComp.entries()].sort((a,b)=>a[0].localeCompare(b[0])).slice(-12);
+  const maxComp=Math.max(0,...comps.flatMap(([,v])=>[v.receita,v.custo]));
+  // lucro por obra
+  const porObra=data.obras.filter(o=>!isOverhead(o)).map(o=>{
+    const ls=lancs.filter(l=>l.obra_id===o.id);
+    const r=ls.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
+    const c=ls.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
+    return {o,receita:r,custo:c,lucro:r-c,margem:r>0?(r-c)/r*100:null};
+  }).filter(x=>x.receita||x.custo).sort((a,b)=>b.lucro-a.lucro);
+  const maxObra=Math.max(0,...porObra.map(x=>Math.abs(x.lucro)));
+  // custo por pessoa/sub
+  const custoPessoa=new Map();
+  for(const l of lancs.filter(x=>x.tipo==="saida"&&(x.pessoa_id||x.subcontratado_id))){
+    const nome=l.pessoa_id?(pessoa(l.pessoa_id)?.nome||"—"):(subcontratado(l.subcontratado_id)?.nome||"—");
+    custoPessoa.set(nome,(custoPessoa.get(nome)||0)+Number(l.valor||0));
+  }
+  const pessoasCusto=[...custoPessoa.entries()].sort((a,b)=>b[1]-a[1]);
+  // próximos vencimentos em aberto (sub vira prioridade após recebimento da obra)
+  const obrasRecebidas=new Set((data.lancamentos||[])
+    .filter(l=>l.tipo==="entrada"&&Number(l.valor_baixado||0)>0).map(l=>l.obra_id));
+  const vencimentos=[...abertos].sort((a,b)=>{
+    const prio=x=>(x.subcontratado_id&&obrasRecebidas.has(x.obra_id))?0:1;
+    return prio(a)-prio(b)||
+      String(a.data_vencimento||a.data).localeCompare(String(b.data_vencimento||b.data));
+  }).slice(0,30);
+  el.innerHTML=`
+  <div class="fin-summary" style="margin:14px 16px 0;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+    <div><b class="money-in">${money(receita)}</b><span>Receita do período</span></div>
+    <div><b class="money-out">${money(custos)}</b><span>Custos do período</span></div>
+    <div><b class="${lucro>=0?"money-in":"money-out"}">${money(lucro)}</b><span>${lucro>=0?"Lucro líquido":"Prejuízo"} (${margem.toFixed(1).replace(".",",")}%)</span></div>
+    <div><b>${pct(maoObra)}</b><span>Mão de obra / receita (${money(maoObra)})</span></div>
+    <div><b>${pct(custoOverhead)}</b><span>Overhead / receita (${money(custoOverhead)})</span></div>
+    <div><b class="money-in">${money(aReceber)}</b><span>A receber em aberto</span></div>
+    <div><b class="money-out">${money(aPagar)}</b><span>A pagar em aberto</span></div>
+    <div><b class="${saldoContas>=0?"money-in":"money-out"}">${money(saldoContas)}</b><span>Saldo em contas</span></div>
+  </div>
+  <div class="relatorio" style="margin:14px 16px 0">
+    <p style="font-size:15px"><strong>📈 Receita × custo por competência</strong></p>
+    ${comps.length?comps.map(([comp,v])=>
+      barraGrafico(comp+" receita",v.receita,maxComp,"money-in")+
+      barraGrafico(comp+" custo",v.custo,maxComp,"money-out")).join("")
+      :'<p class="hint">Sem lançamentos no período.</p>'}
+  </div>
+  <div class="relatorio" style="margin:14px 16px 0">
+    <p style="font-size:15px"><strong>🏠 Lucro por obra</strong> <span class="hint">(mais lucrativas primeiro; prejuízo no fim)</span></p>
+    ${porObra.length?porObra.map(x=>
+      barraGrafico(nomeObra(x.o),x.lucro,maxObra,x.lucro>=0?"money-in":"money-out")+
+      `<p class="hint" style="margin:0 0 6px 160px">receita ${money(x.receita)} · custo ${money(x.custo)} · margem ${x.margem==null?"—":x.margem.toFixed(1).replace(".",",")+"%"}</p>`
+    ).join(""):'<p class="hint">Sem lançamentos em obras no período.</p>'}
+  </div>
+  <div class="relatorio" style="margin:14px 16px 0">
+    <p style="font-size:15px"><strong>👷 Custo por pessoa / subcontratado</strong></p>
+    ${pessoasCusto.length?pessoasCusto.map(([nome,v])=>
+      barraGrafico(nome,v,Math.max(...pessoasCusto.map(x=>x[1])),"money-out")).join("")
+      :'<p class="hint">Sem custo de mão de obra lançado no período.</p>'}
+  </div>
+  <div class="relatorio" style="margin:14px 16px 16px">
+    <p style="font-size:15px"><strong>⏳ A receber e próximos vencimentos a pagar</strong>
+    <span class="hint">(só valores em aberto, incluindo parciais; subcontratado cuja obra já foi recebida aparece como prioridade)</span></p>
+    ${vencimentos.length?vencimentos.map(l=>{
+      const prioridade=l.subcontratado_id&&obrasRecebidas.has(l.obra_id);
+      return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
+      <div style="flex:1;min-width:240px"><strong>${prioridade?"⭐ PRIORIDADE · ":""}${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
+      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · vence ${fmt(l.data_vencimento||l.data)}${l.competencia?" · competência "+esc(l.competencia):""}</small></div>
+      <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`;
+    }).join(""):'<p class="hint">Nada em aberto. 🎉</p>'}
+  </div>`;
 }
 
 function renderMovimentacao(){
