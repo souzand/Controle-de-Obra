@@ -1980,7 +1980,7 @@ async function openMovimentacaoForm(id=null){
   }
   const obraSel=atual?.obra_id||overhead?.id||obrasOrdenadas[0].id;
   openModal(`<h2>${atual?"Editar lançamento":"Novo lançamento"}</h2>
-  <p class="sub">A data é a de hoje, dia do lançamento. Saída ligada a um subcontratado baixa do que falta pagar a ele. Excluir um registro apaga
+  <p class="sub">Todo lançamento tem data, vencimento e competência (mês/ano). Saída ligada a um subcontratado baixa do que falta pagar a ele. Excluir um registro apaga
   <strong>o arquivo junto</strong>, mas <strong>quem salvou, modificou e apagou fica no Histórico</strong>.</p>
   <form id="movForm"><div class="form">
     <div class="field full"><label>Tipo do lançamento</label>
@@ -2018,6 +2018,19 @@ async function openMovimentacaoForm(id=null){
         <button class="btn small danger" id="movArquivoRemover" type="button" hidden>Remover arquivo</button>
         <span class="hint" id="movArquivoInfo"></span>
       </div></div>
+    ${field("Data do lançamento *","data",atual?.data||iso(new Date()),"date","required")}
+    ${field("Data de vencimento *","data_vencimento",atual?.data_vencimento||atual?.data||iso(new Date()),"date","required")}
+    <div class="field"><label for="f_mov_competencia">Competência (mês/ano) *</label>
+      <input id="f_mov_competencia" name="competencia" type="month" required
+        value="${atual?.competencia||(atual?.data||iso(new Date())).slice(0,7)}">
+      <span class="hint">Por padrão é o mês do lançamento; pode alterar.</span></div>
+    ${atual?"":`<div class="field"><label for="f_mov_recorrencia">Tem recorrência?</label>
+      <select id="f_mov_recorrencia" name="recorrencia">
+        <option value="">Não</option><option value="semanas">Sim, semanal</option><option value="meses">Sim, mensal</option>
+      </select></div>
+    <div class="field"><label for="f_mov_recorrencia_qtd">Quantidade de ocorrências</label>
+      <input id="f_mov_recorrencia_qtd" name="recorrencia_qtd" type="number" min="1" max="60" step="1" value="1">
+      <span class="hint">Ex.: luz dia 01/01, vence 15/01, mensal × 12 → 12 contas vencendo todo dia 15.</span></div>`}
     <div class="field full"><label for="f_mov_descricao">Descrição</label>
       <input id="f_mov_descricao" name="descricao" value="${esc(atual?.descricao||"")}"
         placeholder="Ex.: diária do Carlos, material, recebimento do cliente…"></div>
@@ -2122,8 +2135,13 @@ async function openMovimentacaoForm(id=null){
       }
       if(tipo!=="entrada") ehExtra=false;
       const rec={id:lancamentoId,obra_id:v.obra_id,tipo,categoria,
-        data:atual?.data||iso(new Date()),valor:valorLanc,
+        data:v.data||atual?.data||iso(new Date()),valor:valorLanc,
         descricao:(v.descricao||"").trim()};
+      if(!(supabaseClient && currentUser && migrationPendingCash)){
+        rec.data_vencimento=v.data_vencimento||rec.data;
+        rec.competencia=v.competencia||rec.data.slice(0,7);
+        if(atual?.alocacao_id) rec.manual=true; // editado na mão: sincronização não sobrescreve
+      }
       if(!migrationPendingPacote){
         rec.subcontratado_id=v.subcontratado_id||null;
         rec.valor_extra=ehExtra;
@@ -2171,8 +2189,32 @@ async function openMovimentacaoForm(id=null){
         const {error}=await supabaseClient.storage.from("lancamentos").remove([atual.arquivo_path]);
         if(error) console.error("Arquivo antigo não apagado:",error);
       }
+      let recorrenciaMsg="";
+      if(!atual && v.recorrencia && Number(v.recorrencia_qtd)>1 &&
+         !(supabaseClient && currentUser && migrationPendingCash)){
+        const qtd=Math.min(60,Number(v.recorrencia_qtd));
+        const grupo=uid();
+        await persist("lancamentos",{...rec,recorrencia_id:grupo});
+        const deslocar=(dataIso,i)=>{
+          if(v.recorrencia==="semanas") return addDaysIso(dataIso,7*i);
+          const d=parseDate(dataIso); const dia=d.getDate();
+          d.setDate(1); d.setMonth(d.getMonth()+i);
+          const ultimo=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();
+          d.setDate(Math.min(dia,ultimo)); return iso(d);
+        };
+        for(let i=1;i<qtd;i++){
+          const dataI=deslocar(rec.data,i), vencI=deslocar(rec.data_vencimento,i);
+          const compBase=parseDate(rec.competencia+"-01");
+          compBase.setMonth(compBase.getMonth()+(v.recorrencia==="meses"?i:0));
+          await persist("lancamentos",{...rec,id:uid(),data:dataI,data_vencimento:vencI,
+            competencia:v.recorrencia==="meses"?iso(compBase).slice(0,7):dataI.slice(0,7),
+            recorrencia_id:grupo,valor_baixado:0,
+            arquivo_path:null,arquivo_nome:"",arquivo_tipo:"",arquivo_tamanho:0});
+        }
+        recorrenciaMsg=` Recorrência: ${qtd} ocorrências geradas.`;
+      }
       closeModal(); view="movimentacao"; render();
-      notice(`${tipo==="entrada"?"Entrada":"Saída"} salva em <strong>${esc(obra(v.obra_id)?.nome||"")}</strong> (${esc(categoria)}).${arquivoMsg}`,"ok");
+      notice(`${tipo==="entrada"?"Entrada":"Saída"} salva em <strong>${esc(obra(v.obra_id)?.nome||"")}</strong> (${esc(categoria)}).${arquivoMsg}${recorrenciaMsg}`,"ok");
     }catch(err){
       alert("Erro ao salvar: "+(err.message||err));
       submitBtn.disabled=false; submitBtn.textContent="Salvar";
