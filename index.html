@@ -2759,12 +2759,13 @@ function openAllocExceptionForm(id,dayIso=null,preset=null){
   const otherObra=data.obras.find(x=>x.id!==a.obra_id && !isOverhead(x));
   const periodo1=preset?.periodo1||(periodoDe(a)==="tarde"?"tarde":"manha");
   const periodo2=preset?.periodo2||"tarde";
-  const obraOptions=sel=>data.obras.filter(x=>!isOverhead(x) &&
+  const obraOptions=sel=>data.obras.filter(x=>(!isOverhead(x) || !isSub) &&
       (x.status!=="concluida" || x.id===a.obra_id))
-    .sort((x,y)=>((STATUS_ORDEM[x.status]??9)-(STATUS_ORDEM[y.status]??9))
+    .sort((x,y)=>(isOverhead(x)-isOverhead(y)) ||
+      ((STATUS_ORDEM[x.status]??9)-(STATUS_ORDEM[y.status]??9))
       || x.data_inicio.localeCompare(y.data_inicio) || x.nome.localeCompare(y.nome))
     .map(x=>
-    `<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(x.nome)}${x.status!=="andamento"?" — "+(STATUS[x.status]||x.status):""}</option>`).join("");
+    `<option value="${x.id}" ${x.id===sel?"selected":""}>${esc(nomeObra(x))}${!isOverhead(x)&&x.status!=="andamento"?" — "+(STATUS[x.status]||x.status):""}</option>`).join("");
   const periodoOptions=sel=>Object.entries(PERIODOS).map(([k,v])=>
     `<option value="${k}" ${k===sel?"selected":""}>${v}</option>`).join("");
   openModal(`<h2>✂️ Alterar só um dia</h2>
