@@ -334,11 +334,14 @@
         <div><h2>Acesso da equipe</h2>
         <p>Convide outros e-mails ou cadastre a pessoa você mesmo com uma senha temporária. Depois de entrar, ela altera a senha.</p></div>
         <div class="spacer"></div>
+        <button class="btn" id="ajudaBtn" type="button">❓ Ajuda / treinamento</button>
+        <button class="btn" id="fechadoresBtn" type="button">🤝 Quem fecha obra</button>
         <button class="btn" id="changePasswordBtn" type="button">🔑 Alterar minha senha</button>
         <button class="btn" id="createMemberBtn" type="button">+ Cadastrar pessoa</button>
         <button class="btn primary" id="inviteBtn" type="button">+ Convidar e-mail</button>
       </div>
       <div id="equipeList"></div>
+      <div id="fechadoresList" style="display:none"></div>
     </div>
   </section>
 
@@ -393,12 +396,14 @@ data.envios_whatsapp = data.envios_whatsapp || [];
 data.contas_bancarias = data.contas_bancarias || [];
 data.baixas = data.baixas || [];
 data.transferencias_contas = data.transferencias_contas || [];
+data.fechadores = data.fechadores || [];
 let migrationPendingBloqueios = false;
 let migrationPendingFinanceiro = false;
 let migrationPendingUpload = false;
 let migrationPendingPacote = false; // períodos/subcontratados/valores
 let migrationPendingWhats = false; // registro de envios de WhatsApp
 let migrationPendingCash = false; // cash flow / relatórios / categoria / ponto
+let migrationPendingFechadores = false;
 let boardSubject = "pessoas";       // pessoas | subcontratados
 let boardSortDay = null;            // dia (iso) ordenado por obra, ou null = ordem manual
 let allocFormContext = null;      // para voltar à alocação depois de criar obra
@@ -587,6 +592,14 @@ function bindEvents(){
   $("#blockDayBtn").onclick=()=>openBlockForm();
   $("#exportExcelBtn").onclick=exportWeekExcel;
   $("#inviteBtn").onclick=openInviteForm;
+  $("#ajudaBtn").onclick=openAjuda;
+  $("#fechadoresBtn").onclick=()=>{
+    const el=$("#fechadoresList");
+    const mostrar=el.style.display==="none";
+    el.style.display=mostrar?"":"none";
+    $("#equipeList").style.display=mostrar?"none":"";
+    if(mostrar) renderFechadores();
+  };
   $("#createMemberBtn").onclick=openCreateMemberForm;
   $("#changePasswordBtn").onclick=openChangePasswordForm;
   $("#filtroStatusObras").onchange=renderObras;
@@ -906,7 +919,10 @@ function openObraReport(id){
   </div>
   ${!isOverhead(o)?`<div class="relatorio"><p>💵 Valor da obra: <strong>${fin.valorObra>0?money(fin.valorObra):"não informado"}</strong>${fin.extra>0?" + extra "+money(fin.extra):""} · total a receber <strong>${money(fin.totalReceber)}</strong> · recebido ${money(fin.entradas)} · falta receber <strong>${money(fin.faltaReceber)}</strong></p>
   ${sub?`<p>🤝 Subcontratado: <strong>${esc(sub.nome)}</strong> · repasse ${money(fin.valorSub)} · pago ${money(fin.pagoSub)} · falta pagar <strong>${money(fin.restanteSub)}</strong></p>`:""}
-  <p>🏢 Fica para a empresa: <strong>${money(fin.ficaEmpresa)}</strong></p></div>`:""}
+  <p>🏢 Fica para a empresa: <strong>${money(fin.ficaEmpresa)}</strong></p>
+  ${o.fechador_id&&fechador(o.fechador_id)?`<p>🤝 Fechada por: <strong>${esc(fechador(o.fechador_id).nome)}</strong></p>`:""}
+  ${(()=>{const n=numerosObra(o);return `<p>🏢 Overhead da competência ${esc(n.comp)}: <strong>${money(n.overheadValor)}</strong> (${(n.pct*100).toFixed(1).replace(".",",")}% do faturado, aplicado ao valor bruto) · Lucro líquido: <strong class="${n.lucroLiquido>=0?"money-in":"money-out"}">${money(n.lucroLiquido)}</strong></p>`;})()}
+  </div>`:""}
   <h3 style="margin:16px 0 6px">👷 Quem trabalhou</h3>
   ${allocs.length?allocs.map(a=>`<div style="padding:7px 0;border-top:1px solid var(--line)">
     <strong>${esc(pessoa(a.pessoa_id)?.nome||subcontratado(a.subcontratado_id)?.nome||"—")}</strong>
@@ -1376,7 +1392,7 @@ async function loadFromSupabase(){
   const mine=members.find(x=>x.member_user_id===currentUser.id && x.owner_id!==currentUser.id);
   workspaceOwnerId=mine ? mine.owner_id : currentUser.id;
   myRole=mine ? mine.papel : "dono";
-  const [p,o,a,b,l,c,u,sub,env,ct,bx,tr]=await Promise.all([
+  const [p,o,a,b,l,c,u,sub,env,ct,bx,tr,fech]=await Promise.all([
     supabaseClient.from("pessoas").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
     supabaseClient.from("obras").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
     supabaseClient.from("alocacoes").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
@@ -1388,7 +1404,8 @@ async function loadFromSupabase(){
     supabaseClient.from("envios_whatsapp").select("*").eq("owner_id",workspaceOwnerId).order("created_at",{ascending:false}).limit(500),
     supabaseClient.from("contas_bancarias").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
     supabaseClient.from("baixas").select("*").eq("owner_id",workspaceOwnerId).order("data_baixa",{ascending:false}),
-    supabaseClient.from("transferencias_contas").select("*").eq("owner_id",workspaceOwnerId).order("data",{ascending:false})
+    supabaseClient.from("transferencias_contas").select("*").eq("owner_id",workspaceOwnerId).order("data",{ascending:false}),
+    supabaseClient.from("fechadores").select("*").eq("owner_id",workspaceOwnerId).order("nome")
   ]);
   const err=p.error||o.error||a.error;
   if(err) throw err;
@@ -1398,6 +1415,7 @@ async function loadFromSupabase(){
   migrationPendingPacote=!!sub.error;
   migrationPendingWhats=!!env.error;
   migrationPendingCash=!!(ct.error||bx.error||tr.error);
+  migrationPendingFechadores=!!fech.error;
   data={pessoas:p.data||[],obras:o.data||[],alocacoes:a.data||[],
     bloqueios:b.error?[]:(b.data||[]),
     lancamentos:l.error?[]:(l.data||[]),
@@ -1406,7 +1424,8 @@ async function loadFromSupabase(){
     envios_whatsapp:env.error?[]:(env.data||[]),
     contas_bancarias:ct.error?[]:(ct.data||[]),
     baixas:bx.error?[]:(bx.data||[]),
-    transferencias_contas:tr.error?[]:(tr.data||[])};
+    transferencias_contas:tr.error?[]:(tr.data||[]),
+    fechadores:fech.error?[]:(fech.data||[])};
   const warnings=[];
   if(b.error) warnings.push("para usar <strong>bloqueio de dia</strong> e <strong>períodos na alocação</strong>, rode <code>supabase/atualizacao-bloqueios-e-horarios.sql</code>");
   if(l.error||c.error) warnings.push("para usar a <strong>Movimentação</strong> e a <strong>hora extra</strong>, rode <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code>");
@@ -1498,6 +1517,103 @@ async function deleteRecord(table,id,label){
 
 /* ---------- Equipe e histórico ---------- */
 const PAPEL={dono:"Dono",admin:"Admin — gerencia acessos e edita",editor:"Editor — vê e edita",leitor:"Leitor — só vê"};
+/* ---------- Quem fechou a obra / overhead por competência ---------- */
+function fechador(id){ return (data.fechadores||[]).find(x=>x.id===id); }
+function percentualOverheadCompetencia(comp){
+  const overheadIds=new Set(data.obras.filter(isOverhead).map(o=>o.id));
+  const lancs=(data.lancamentos||[]).filter(l=>(l.competencia||String(l.data||"").slice(0,7))===comp);
+  const faturado=lancs.filter(l=>l.tipo==="entrada"&&!overheadIds.has(l.obra_id))
+    .reduce((t,l)=>t+Number(l.valor||0),0);
+  const overhead=lancs.filter(l=>l.tipo==="saida"&&overheadIds.has(l.obra_id))
+    .reduce((t,l)=>t+Number(l.valor||0),0);
+  return faturado>0?overhead/faturado:0;
+}
+function numerosObra(o){
+  const fin=obraFinanceiro(o);
+  const comp=String(o.data_inicio||"").slice(0,7);
+  const pct=percentualOverheadCompetencia(comp);
+  const overheadValor=pct*fin.totalReceber;
+  return {fin,comp,pct,overheadValor,
+    lucroLiquido:fin.totalReceber-fin.saidas-overheadValor};
+}
+function renderFechadores(){
+  const el=$("#fechadoresList"); if(!el) return;
+  if(supabaseClient && currentUser && migrationPendingFechadores){
+    el.innerHTML=`<div class="empty"><h3>Falta ativar “Quem fecha obra” no banco</h3>
+      <p>Rode de novo o arquivo <code>supabase/atualizacao-cashflow-e-relatorios.sql</code>
+      no SQL Editor do Supabase (projeto do Controle de Obra) e recarregue a página.</p></div>`;
+    return;
+  }
+  const lista=(data.fechadores||[]).filter(x=>x.ativo!==false);
+  el.innerHTML=`
+  <div class="relatorio" style="margin:14px 16px 0">
+    <p style="font-size:15px"><strong>🤝 Quem fecha obra</strong>
+    <span class="hint">Cadastro separado, só nomes. Na janela da obra, escolha quem fechou.</span></p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0">
+      <input id="novoFechadorNome" placeholder="Nome de quem fecha obra" style="flex:1;min-width:220px">
+      <button class="btn primary" type="button" onclick="cadastrarFechador()">+ Cadastrar</button>
+    </div>
+    ${lista.length?lista.map(f=>{
+      const obras=data.obras.filter(o=>o.fechador_id===f.id&&!isOverhead(o));
+      const totais=obras.reduce((t,o)=>{ const n=numerosObra(o);
+        t.bruto+=n.fin.totalReceber; t.despesas+=n.fin.saidas;
+        t.overhead+=n.overheadValor; t.lucro+=n.lucroLiquido; return t;
+      },{bruto:0,despesas:0,overhead:0,lucro:0});
+      return `<div style="border-top:1px solid var(--line);padding:12px 0">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <strong style="flex:1;font-size:16px">${esc(f.nome)}</strong>
+          <span class="hint">${obras.length} obra(s) fechada(s)</span>
+          <button class="btn small danger" type="button" onclick="desativarFechador('${f.id}')">Desativar</button>
+        </div>
+        ${obras.length?obras.map(o=>{ const n=numerosObra(o); return `
+          <div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px dashed var(--line)">
+            <div style="flex:1;min-width:240px">
+              <a href="#" onclick="openObraReport('${o.id}');return false"><strong>${esc(nomeObra(o))}</strong></a>
+              <small style="display:block">competência ${esc(n.comp)} · overhead da competência ${(n.pct*100).toFixed(1).replace(".",",")}% do faturado</small>
+            </div>
+            <span>Saldo total <strong>${money(n.fin.totalReceber)}</strong></span>
+            <span>Despesas <strong class="money-out">${money(n.fin.saidas)}</strong></span>
+            <span>Overhead <strong class="money-out">${money(n.overheadValor)}</strong></span>
+            <span>Lucro líquido <strong class="${n.lucroLiquido>=0?"money-in":"money-out"}">${money(n.lucroLiquido)}</strong></span>
+          </div>`;}).join("")+`
+          <p style="margin-top:8px"><strong>Total de ${esc(f.nome)}:</strong>
+            saldo total ${money(totais.bruto)} · despesas ${money(totais.despesas)} ·
+            overhead ${money(totais.overhead)} · lucro líquido
+            <strong class="${totais.lucro>=0?"money-in":"money-out"}">${money(totais.lucro)}</strong></p>`
+        :'<p class="hint">Nenhuma obra fechada por esta pessoa ainda.</p>'}
+      </div>`;
+    }).join(""):'<p class="hint">Ninguém cadastrado ainda.</p>'}
+  </div>`;
+}
+async function cadastrarFechador(){
+  const nome=$("#novoFechadorNome").value.trim();
+  if(!nome){ alert("Escreva o nome."); return; }
+  try{
+    await persist("fechadores",{id:uid(),nome,ativo:true});
+    renderFechadores(); notice(`<strong>${esc(nome)}</strong> cadastrado em Quem fecha obra.`,"ok");
+  }catch(err){ alert("Erro: "+(err.message||err)); }
+}
+async function desativarFechador(id){
+  const f=fechador(id); if(!f) return;
+  if(!confirm(`Desativar "${f.nome}"? As obras já fechadas por ele continuam no relatório.`)) return;
+  try{ await persist("fechadores",{...f,ativo:false}); renderFechadores(); }
+  catch(err){ alert("Erro: "+(err.message||err)); }
+}
+function openAjuda(){
+  openModal(`<h2>❓ Ajuda / treinamento</h2>
+  <div style="line-height:1.65;font-size:14.5px">
+  <p><strong>📅 Semana da equipe</strong> — clique num dia livre para encaixar funcionário ou subcontratado (manhã, tarde ou dia todo). Overhead/Administrativo aparece no encaixe do funcionário. Botões 📲 WhatsApp (na janela de alocação, salva e avisa a pessoa) e 📲 Escala no grupo (copia a escala de amanhã para colar no grupo).</p>
+  <p><strong>💰 Lançamento automático</strong> — a partir de 28/12/2026, cada encaixe vira saída a pagar na Movimentação: US$ 320/dia (Runner US$ 250, subcontratado valor manual), meio dia metade, vencendo na terça da semana seguinte, competência do mês trabalhado. Retirou o encaixe ou bloqueou o dia, o lançamento some (se já baixado, o app avisa e não mexe).</p>
+  <p><strong>🏠 Obras</strong> — clique no nome da obra para o relatório completo. Overhead/Administrativo fica sempre por último. Na janela da obra escolha quem fechou.</p>
+  <p><strong>💰 Movimentação</strong> — entradas e saídas com data, vencimento, competência e recorrência (semanal/mensal). Tudo nasce em aberto.</p>
+  <p><strong>🏦 Conta Cash Flow</strong> — cadastre as contas com saldo inicial e dê baixa nos lançamentos (vários de uma vez ou parcial). Transferência entre contas não é receita nem despesa.</p>
+  <p><strong>📊 Relatórios</strong> — totais sempre no topo; botões navegam entre receita × custo, lucro por obra, custo por pessoa e vencimentos em aberto. O período abre no ano atual.</p>
+  <p><strong>🤝 Quem fecha obra</strong> — em Acesso da equipe: cadastro de nomes e, por pessoa, saldo total, despesas, overhead em valor (percentual da competência sobre o valor bruto) e lucro líquido por obra.</p>
+  <p><strong>🔑 Acesso da equipe</strong> — convide por e-mail ou cadastre com senha temporária. Papéis: dono, admin, editor e leitor. Tudo fica registrado no Histórico.</p>
+  </div>
+  <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
+}
+
 function renderEquipe(){
   const el=$("#equipeList"); if(!el) return;
   if(!supabaseClient || !currentUser){
@@ -2591,6 +2707,12 @@ function openObraForm(id=null,hooks=null){
     <div class="field"><label for="f_valor">Valor da obra (US$)</label>
       <input id="f_valor" name="valor" type="number" min="0" step="0.01" inputmode="decimal"
         value="${Number(o.valor)>0?Number(o.valor):""}" placeholder="0.00"></div>
+    <div class="field"><label for="f_fechador_id">Quem fechou a obra</label>
+      <select id="f_fechador_id" name="fechador_id">
+        <option value="">Ninguém informado</option>
+        ${(data.fechadores||[]).filter(x=>x.ativo!==false||x.id===o.fechador_id).map(x=>`<option value="${x.id}" ${o.fechador_id===x.id?"selected":""}>${esc(x.nome)}${x.ativo===false?" — desativado":""}</option>`).join("")}
+      </select>
+      <span class="hint">Cadastro em Acesso da equipe → 🤝 Quem fecha obra.</span></div>
     <div class="field"><label for="f_tem_sub">Tem subcontratado?</label>
       <select id="f_tem_sub" name="tem_sub">
         <option value="nao" ${o.subcontratado_id?"":"selected"}>Não</option>
@@ -2645,6 +2767,8 @@ function openObraForm(id=null,hooks=null){
       const recObra={id:id||uid(),nome:v.nome.trim(),cliente:v.cliente.trim(),endereco:v.endereco.trim(),
         cidade:v.cidade.trim(),data_inicio:v.data_inicio,data_fim:v.data_fim,status:v.status,cor:v.cor,
         observacoes:v.observacoes.trim()};
+      if(!(supabaseClient && currentUser && migrationPendingFechadores))
+        recObra.fechador_id=v.fechador_id||null;
       if(!migrationPendingPacote){
         recObra.valor=Number(String(v.valor||"0").replace(",","."))||0;
         recObra.valor_extra=Number(o.valor_extra||0);

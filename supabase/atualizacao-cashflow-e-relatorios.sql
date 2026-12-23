@@ -104,3 +104,26 @@ alter table public.lancamentos add column if not exists manual boolean not null 
 --    estende o fim para não travar alocação futura.
 update public.obras set data_fim = date '2099-12-31'
  where lower(trim(nome)) in ('overhead','overhead/administrativo');
+
+-- 10) Quem fechou a obra (cadastro separado, só nomes).
+create table if not exists public.fechadores (
+  id uuid primary key,
+  owner_id uuid not null,
+  nome text not null,
+  ativo boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.fechadores enable row level security;
+drop policy if exists fechadores_select on public.fechadores;
+create policy fechadores_select on public.fechadores
+  for select to authenticated using (public.pode_acessar_dados(owner_id));
+drop policy if exists fechadores_all on public.fechadores;
+create policy fechadores_all on public.fechadores
+  for all to authenticated
+  using (public.pode_editar_dados(owner_id))
+  with check (public.pode_editar_dados(owner_id));
+grant select, insert, update, delete on public.fechadores to authenticated;
+
+alter table public.obras
+  add column if not exists fechador_id uuid references public.fechadores(id) on delete set null;
