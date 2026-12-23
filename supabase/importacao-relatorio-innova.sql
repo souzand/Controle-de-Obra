@@ -3,6 +3,8 @@
 -- e importa: obras, pessoas, categorias, contas, 399 lançamentos + 2
 -- créditos "Erro-Verificar", e todas as baixas por conta.
 begin;
+-- Importação histórica: desliga a trava de obra em andamento durante a carga.
+alter table public.lancamentos disable trigger user;
 alter table public.lancamentos add column if not exists carro text;
 alter table public.obras drop constraint if exists obras_status_check;
 alter table public.obras add constraint obras_status_check
@@ -3415,4 +3417,5 @@ begin
     (select id from public.contas_bancarias where owner_id=v_owner and nome='Cash'),
     250.00,'2026-12-22','importacao-planilha');
 end $$;
+alter table public.lancamentos enable trigger user;
 commit;
