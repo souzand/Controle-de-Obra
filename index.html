@@ -335,7 +335,8 @@
         <div><h2>Registro de Ponto</h2>
         <p>Conferir e corrigir os pontos dos funcionários. O aplicativo do funcionário não muda.</p></div>
         <div class="spacer"></div>
-        <input type="date" id="pontoData">
+        <label>De <input type="date" id="pontoInicio"></label>
+        <label>até <input type="date" id="pontoFim"></label>
         <button class="btn" id="pontoSyncBtn" type="button">🔄 Sincronizar locais e encaixes</button>
         <button class="btn primary" id="pontoReloadBtn" type="button">Atualizar</button>
       </div>
@@ -608,8 +609,10 @@ function bindEvents(){
   $("#exportExcelBtn").onclick=exportWeekExcel;
   $("#inviteBtn").onclick=openInviteForm;
   $("#ajudaBtn").onclick=openAjuda;
-  $("#pontoData").value=iso(new Date());
-  $("#pontoData").onchange=()=>carregarPontos();
+  $("#pontoInicio").value=iso(new Date());
+  $("#pontoFim").value=iso(new Date());
+  $("#pontoInicio").onchange=()=>carregarPontos();
+  $("#pontoFim").onchange=()=>carregarPontos();
   $("#pontoReloadBtn").onclick=()=>carregarPontos(true);
   $("#pontoSyncBtn").onclick=()=>sincronizarPonto(true);
   $("#fechadoresBtn").onclick=()=>{
@@ -1659,15 +1662,24 @@ async function sincronizarPonto(avisar){
       .map(enderecoObra).filter(Boolean))];
     const {data:locais,error:errLocais}=await clientePonto().from("locais").select("nome");
     if(errLocais) throw errLocais;
+    // Locais antigos saem: ficam só os endereços das obras em andamento
+    // (mais "Local nao encontrado", que o funcionário usa quando não acha).
+    const desejados=new Set([...enderecos,"Local nao encontrado"].map(x=>x.toLowerCase()));
+    for(const local of locais||[]){
+      if(!desejados.has(local.nome.toLowerCase())){
+        const {error}=await clientePonto().from("locais").delete().eq("nome",local.nome);
+        if(error) throw error;
+      }
+    }
     const existentes=new Set((locais||[]).map(l=>l.nome.toLowerCase()));
-    for(const nome of enderecos){
+    for(const nome of [...enderecos,"Local nao encontrado"]){
       if(!existentes.has(nome.toLowerCase())){
         const {error}=await clientePonto().from("locais").insert({nome});
         if(error && !/duplicate|unique/i.test(error.message||"")) throw error;
       }
     }
     // Encaixes dos próximos 14 dias para pré-selecionar o local no app do ponto
-    const hoje=iso(new Date()), limite=addDaysIso(hoje,14);
+    const hoje=iso(new Date())<"2026-12-24"?"2026-12-24":iso(new Date()), limite=addDaysIso(hoje,14);
     const {error:errDel}=await clientePonto().from("alocacoes_dia")
       .delete().gte("data",hoje);
     if(errDel) throw errDel;
@@ -1703,8 +1715,10 @@ async function carregarPontos(forcar){
     const {data:sessionData}=await clientePonto().auth.getSession();
     pontoUser=sessionData.session?.user||null;
     if(!pontoUser){ renderPonto(); return; }
-    const dia=$("#pontoData")?.value||iso(new Date());
-    const inicio=new Date(dia+"T00:00:00"), fim=new Date(inicio); fim.setDate(fim.getDate()+1);
+    const diaInicio=$("#pontoInicio")?.value||iso(new Date());
+    const diaFim=$("#pontoFim")?.value||diaInicio;
+    const inicio=new Date(diaInicio+"T00:00:00"), fim=new Date(diaFim+"T00:00:00");
+    fim.setDate(fim.getDate()+1);
     const {data:regs,error}=await clientePonto().from("registros_ponto").select("*")
       .gte("data_hora",inicio.toISOString()).lt("data_hora",fim.toISOString())
       .order("data_hora",{ascending:true});
@@ -1730,39 +1744,57 @@ function renderPonto(){
     if(!pontoCarregando) carregarPontos();
     return;
   }
-  const dia=$("#pontoData")?.value||iso(new Date());
-  const porEmail=new Map();
+  const diaInicio=$("#pontoInicio")?.value||iso(new Date());
+  const diaFim=$("#pontoFim")?.value||diaInicio;
+  const fmtMA=isoData=>new Date(isoData).toLocaleString("pt-BR",
+    {timeZone:"America/New_York",day:"2-digit",month:"2-digit",year:"numeric",
+     hour:"2-digit",minute:"2-digit"});
+  const diaMA=isoData=>new Date(isoData).toLocaleDateString("en-CA",
+    {timeZone:"America/New_York"});
+  // endereço -> nome -> entrada/saída (hora de Massachusetts)
+  const porEndereco=new Map();
   for(const r of pontosCache){
-    if(!porEmail.has(r.email_funcionario)) porEmail.set(r.email_funcionario,[]);
-    porEmail.get(r.email_funcionario).push(r);
+    const endereco=r.local_trabalho||"Sem local";
+    const pessoaReg=pessoaPorEmailPonto(r.email_funcionario);
+    const nome=pessoaReg?pessoaReg.nome:r.email_funcionario;
+    if(!porEndereco.has(endereco)) porEndereco.set(endereco,new Map());
+    const porNome=porEndereco.get(endereco);
+    if(!porNome.has(nome)) porNome.set(nome,[]);
+    porNome.get(nome).push(r);
   }
   const deveriam=data.pessoas.filter(p=>p.precisa_ponto&&p.ativo!==false);
-  const faltaram=deveriam.filter(p=>{
-    const regs=porEmail.get((p.email_ponto||"").toLowerCase())||[];
-    return !regs.some(r=>r.tipo==="Entrada");
-  });
+  const faltaram=diaInicio===diaFim&&diaInicio>="2026-12-24" ? deveriam.filter(p=>{
+    return !pontosCache.some(r=>
+      r.email_funcionario.toLowerCase()===(p.email_ponto||"").toLowerCase()&&r.tipo==="Entrada");
+  }) : [];
   el.innerHTML=`
   ${faltaram.length?`<div class="relatorio" style="margin:14px 16px 0">
-    <p>⚠️ <strong>Sem entrada em ${fmt(dia)}:</strong> ${faltaram.map(p=>esc(p.nome)).join(", ")}</p></div>`:""}
+    <p>⚠️ <strong>Sem entrada em ${fmt(diaInicio)}:</strong> ${faltaram.map(p=>esc(p.nome)).join(", ")}</p></div>`:""}
   <div class="relatorio" style="margin:14px 16px 16px">
-    <p style="font-size:15px"><strong>🕐 Pontos de ${fmt(dia)}</strong>
-    <span class="hint">(${pontosCache.length} registro(s) · logado no ponto como ${esc(pontoUser.email||"")})</span></p>
-    ${pontosCache.length?pontosCache.map(r=>{
-      const p=pessoaPorEmailPonto(r.email_funcionario);
-      const encaixes=p?allocsOn(p.id,dia):[];
-      const enderecosEncaixe=encaixes.map(a=>enderecoObra(obra(a.obra_id))).filter(Boolean);
-      const divergente=p&&enderecosEncaixe.length&&
-        !enderecosEncaixe.some(e=>e.toLowerCase()===String(r.local_trabalho||"").toLowerCase());
-      const hora=new Date(r.data_hora).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
-      return `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
-        <div style="flex:1;min-width:240px">
-          <strong>${esc(p?p.nome:r.email_funcionario)}</strong> · ${esc(r.tipo)} às ${hora}
-          <small style="display:block">📍 ${esc(r.local_trabalho||"")}${divergente?` · ⚠️ <strong>fora do encaixe</strong> (encaixado em ${esc(enderecosEncaixe.join(" / "))})`:""}</small>
-        </div>
-        <button class="btn small" type="button" onclick="openCorrigirPonto('${r.id}')">Corrigir</button>
-        <button class="btn small danger" type="button" onclick="apagarPonto('${r.id}')">Apagar</button>
-      </div>`;
-    }).join(""):'<p class="hint">Nenhum ponto neste dia.</p>'}
+    <p style="font-size:15px"><strong>🕐 Pontos de ${fmt(diaInicio)} até ${fmt(diaFim)}</strong>
+    <span class="hint">(${pontosCache.length} registro(s) · hora de Massachusetts · logado no ponto como ${esc(pontoUser.email||"")})</span></p>
+    ${pontosCache.length?[...porEndereco.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([endereco,porNome])=>`
+      <div style="border-top:1px solid var(--line);padding:10px 0">
+        <p style="font-size:15px;margin:0">📍 <strong>${esc(endereco)}</strong></p>
+        ${[...porNome.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([nome,regs])=>`
+          <div style="margin:8px 0 0 18px">
+            <strong>— ${esc(nome)}</strong>
+            ${regs.map(r=>{
+              const diaReg=diaMA(r.data_hora);
+              const pessoaReg=pessoaPorEmailPonto(r.email_funcionario);
+              const encaixes=pessoaReg&&diaReg>="2026-12-24"?allocsOn(pessoaReg.id,diaReg):[];
+              const enderecosEncaixe=encaixes.map(a=>enderecoObra(obra(a.obra_id))).filter(Boolean);
+              const divergente=enderecosEncaixe.length&&
+                !enderecosEncaixe.some(e=>e.toLowerCase()===String(r.local_trabalho||"").toLowerCase());
+              return `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:4px 0 0 22px">
+                <span style="flex:1;min-width:240px">--------- ${esc(r.tipo)} ${fmtMA(r.data_hora)}${divergente?` · ⚠️ <strong>fora do encaixe</strong> (encaixado em ${esc(enderecosEncaixe.join(" / "))})`:""}</span>
+                <button class="btn small" type="button" onclick="openCorrigirPonto('${r.id}')">Corrigir</button>
+                <button class="btn small danger" type="button" onclick="apagarPonto('${r.id}')">Apagar</button>
+              </div>`;
+            }).join("")}
+          </div>`).join("")}
+      </div>`).join("")
+    :'<p class="hint">Nenhum ponto neste período.</p>'}
   </div>`;
 }
 function openCorrigirPonto(id){
