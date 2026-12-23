@@ -643,6 +643,9 @@ function render(){
 }
 
 function renderStats(){
+  const statsEl=document.querySelector(".stats");
+  if(statsEl) statsEl.style.display=view==="semana"?"":"none";
+  if(view!=="semana") return;
   const days=visibleDays();
   const weekIsoStart=iso(days[0]), weekIsoEnd=iso(days[days.length-1]);
   const activePeople=data.pessoas.filter(p=>p.ativo!==false);
