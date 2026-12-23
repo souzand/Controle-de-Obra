@@ -1776,7 +1776,14 @@ function renderCashFlow(){
   const abertas=(data.lancamentos||[]).filter(l=>valorAberto(l)>0.004)
     .sort((x,y)=>String(x.data_vencimento||x.data).localeCompare(String(y.data_vencimento||y.data)));
   const contaOptions=contas.map(c=>`<option value="${c.id}">${esc(c.nome)}${c.banco?" — "+esc(c.banco):""}</option>`).join("");
+  const totalContas=contas.reduce((t,c)=>t+saldoConta(c),0);
   el.innerHTML=`
+  <div class="relatorio" style="margin:14px 16px 0;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+    <div style="flex:1;min-width:220px">
+      <p style="font-size:15px">🏦 <strong>Total de todas as contas</strong> <span class="hint">(${contas.length} conta(s))</span></p>
+    </div>
+    <strong class="${totalContas>=0?"money-in":"money-out"}" style="font-size:26px">${money(totalContas)}</strong>
+  </div>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:14px 16px 0">
     ${contas.length?contas.map(c=>`<div class="relatorio">
       <p style="font-size:15px">🏦 <strong>${esc(c.nome)}</strong>${c.banco?" · "+esc(c.banco):""}</p>
