@@ -92,19 +92,28 @@
   .notice{margin:0 0 16px;padding:13px 15px;border-radius:12px;background:#fff7ed;border:1px solid #fed7aa;color:#7c2d12;font-size:14px;line-height:1.5}
   .notice.ok{background:#f0fdf4;border-color:#bbf7d0;color:#14532d}
   .notice.err{background:#fef2f2;border-color:#fecaca;color:#7f1d1d}
-  dialog{border:none;border-radius:18px;padding:0;max-width:620px;width:calc(100% - 28px);box-shadow:0 24px 60px rgba(0,0,0,.25)}
+  dialog{border:1px solid var(--line);border-radius:var(--radius);padding:0;margin:auto;
+    width:min(920px,calc(100vw - 40px));max-width:920px;max-height:calc(100dvh - 40px);
+    overflow:auto;box-shadow:0 24px 60px rgba(0,0,0,.25);background:var(--card)}
   dialog::backdrop{background:rgba(15,23,42,.55)}
-  .modal{padding:22px}
+  .modal{padding:20px}
   .modal h2{margin:0 0 4px}
   .modal .sub{color:var(--muted);margin:0 0 18px;font-size:14px;line-height:1.5}
-  .form{display:grid;grid-template-columns:1fr 1fr;gap:13px}
-  .field{display:flex;flex-direction:column;gap:6px}
+  .form{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .field{display:flex;flex-direction:column;gap:6px;min-width:0}
   .field.full{grid-column:1/-1}
   label{font-size:13px;font-weight:700}
   .field input,.field select,.field textarea{border:1px solid var(--line);border-radius:10px;padding:10px 11px;background:#fff;width:100%}
   .field textarea{min-height:74px;resize:vertical}
   .hint{font-size:12.5px;color:var(--muted);line-height:1.45}
-  .modal-actions{display:flex;gap:9px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+  .modal-actions{display:flex;gap:9px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap;
+    border-top:1px solid var(--line);padding-top:16px}
+  @media (max-width:720px){
+    dialog{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}
+    .modal{padding:16px}
+    .form{grid-template-columns:1fr}
+    .modal-actions .btn{flex:1}
+  }
   .check{display:flex;gap:9px;align-items:center;font-weight:600}
   .check input{width:auto}
   .toggle-row{display:grid;grid-template-columns:1fr 1fr;gap:9px}
