@@ -41,6 +41,8 @@
   .stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;box-shadow:0 2px 8px rgba(15,23,42,.04)}
   .stat b{display:block;font-size:28px;letter-spacing:-.03em}
   .stat span{color:var(--muted);font-size:13px}
+  .rel-cabecalho-fixo{position:sticky;top:0;z-index:5;background:var(--card);
+    padding-top:8px;padding-bottom:8px}
   .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 2px 8px rgba(15,23,42,.04);overflow:hidden}
   .panel-head{padding:16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
   .panel-head h2{margin:0;font-size:18px}
@@ -2464,7 +2466,8 @@ function renderRelatorios(){
       `<label class="check" style="display:inline-flex;margin:0 12px 6px 0">
         <input type="checkbox" ${conjunto.has(nome)?"checked":""} onchange="${fn}('${esc(nome).replace(/'/g,"\\'")}',this.checked)"> ${esc(nome)}</label>`).join("");
     return `<div class="relatorio" style="margin:14px 16px 16px">
-    <p style="font-size:15px"><strong>💵 A receber / a pagar em aberto</strong>
+    <div class="rel-cabecalho-fixo">
+    <p style="font-size:15px;margin:0"><strong>💵 A receber / a pagar em aberto</strong>
     <span class="hint">(vencimento de ${fmt(ini)} até ${fmt(fim)} · só valores em aberto)</span></p>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
       <div class="field" style="margin:0"><label>Período</label>
@@ -2486,6 +2489,7 @@ function renderRelatorios(){
       <div><b class="money-in">${money(totReceber)}</b><span>Total a receber em aberto</span></div>
       <div><b class="money-out">${money(totPagar)}</b><span>Total a pagar em aberto</span></div>
     </div>
+    </div>
     ${filtrados.length?filtrados.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
       <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · ${esc(nomeDe(l))} · vence ${fmt(l.data_vencimento||l.data)}</small></div>
@@ -2497,10 +2501,10 @@ function renderRelatorios(){
       (isOverhead(a)-isOverhead(b))||
       ((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9))||
       a.nome.localeCompare(b.nome));
-    const linha=(rotulo,vals,negrito)=>`<div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line);${negrito?"font-weight:800":""}">
+    const linha=(rotulo,vals,negrito,fixo)=>`<div ${fixo?'class="rel-cabecalho-fixo"':""} style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line);${negrito?"font-weight:800":""}">
       <span>${rotulo}</span><span>${vals[0]}</span><span>${vals[1]}</span><span>${vals[2]}</span></div>`;
     const cabecalho=linha("<strong>Obra / Tipo / Data do lançamento / Categoria</strong>",
-      ["<strong>Valores (entrada e saída)</strong>","<strong>Totais recebidos e pagos</strong>","<strong>Totais a receber e a pagar</strong>"],false);
+      ["<strong>Valores (entrada e saída)</strong>","<strong>Totais recebidos e pagos</strong>","<strong>Totais a receber e a pagar</strong>"],false,true);
     return `<div class="relatorio" style="margin:14px 16px 16px">
     <p style="font-size:15px"><strong>🗂️ Todas as obras</strong>
     <span class="hint">(em andamento, planejada, concluída, pausada, cancelada · clique no + para abrir)</span></p>
