@@ -2397,7 +2397,7 @@ function renderRelatorios(){
     <div><b class="${saldoContas>=0?"money-in":"money-out"}">${money(saldoContas)}</b><span>Saldo em contas</span></div>
   </div>
   <div class="tabs" style="margin:16px 16px 0">
-    ${[["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"],["receberpagar","💵 A receber / a pagar"],["todasobras","🗂️ Todas as obras"]]
+    ${[["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"],["receberpagar","💵 A receber / a pagar"],["todasobras","🗂️ Todas as obras"],["carros","🚐 Gasto por carro"]]
       .map(([v,r])=>`<button class="tab ${relatorioAtivo===v?"active":""}" type="button" onclick="relatorioAtivo='${v}';renderRelatorios()">${r}</button>`).join("")}
   </div>
   ${relatorioAtivo==="competencia"?`<div class="relatorio" style="margin:14px 16px 0">
@@ -2499,6 +2499,30 @@ function renderRelatorios(){
       <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`).join("")
       :'<p class="hint">Nada em aberto com esses filtros.</p>'}
     </div>
+  </div>`;})():""}
+  ${relatorioAtivo==="carros"?(()=>{
+    const porCarro=new Map();
+    for(const l of lancamentosPeriodo){
+      if(!l.carro) continue;
+      if(!porCarro.has(l.carro)) porCarro.set(l.carro,[]);
+      porCarro.get(l.carro).push(l);
+    }
+    return `<div class="relatorio" style="margin:14px 16px 16px">
+    <p style="font-size:15px"><strong>🚐 Gasto por carro</strong>
+    <span class="hint">(período escolhido acima)</span></p>
+    ${porCarro.size?[...porCarro.entries()].sort((a,b)=>
+      b[1].reduce((t,l)=>t+Number(l.valor||0),0)-a[1].reduce((t,l)=>t+Number(l.valor||0),0))
+      .map(([carro,ls])=>{
+        const total=ls.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
+        const porCat=new Map();
+        for(const l of ls) porCat.set(l.categoria,(porCat.get(l.categoria)||0)+Number(l.valor||0));
+        return `<div style="border-top:1px solid var(--line);padding:10px 0">
+          <p style="margin:0"><strong>🚐 ${esc(carro)}</strong> · total <strong>${money(total)}</strong>
+          <span class="hint">(${ls.length} lançamento(s))</span></p>
+          <p class="hint" style="margin:4px 0 0">${[...porCat.entries()].sort((a,b)=>b[1]-a[1])
+            .map(([c,v])=>`${esc(c)}: ${money(v)}`).join(" · ")}</p>
+        </div>`;
+      }).join(""):'<p class="hint">Nenhum lançamento com carro neste período.</p>'}
   </div>`;})():""}
   ${relatorioAtivo==="todasobras"?(()=>{
     const obrasOrdenadas=[...data.obras].sort((a,b)=>
@@ -2729,6 +2753,14 @@ async function openMovimentacaoForm(id=null){
     <div class="field"><label for="f_mov_recorrencia_qtd">Quantidade de ocorrências</label>
       <input id="f_mov_recorrencia_qtd" name="recorrencia_qtd" type="number" min="1" max="60" step="1" value="1">
       <span class="hint">Ex.: luz dia 01/01, vence 15/01, mensal × 12 → 12 contas vencendo todo dia 15.</span></div>`}
+    <div class="field"><label for="f_mov_carro">Carro</label>
+      <select id="f_mov_carro" name="carro">
+        <option value="">— sem carro —</option>
+        ${[...new Set(["Ford Transit 150","Ford Transit 250","Ford Transit 350","Chevrolet Silverado",
+          ...(data.lancamentos||[]).map(l=>l.carro).filter(Boolean)])].sort()
+          .map(c=>`<option value="${esc(c)}" ${c===atual?.carro?"selected":""}>${esc(c)}</option>`).join("")}
+      </select>
+      <span class="hint">Para saber quanto cada carro está gastando.</span></div>
     <div class="field full"><label for="f_mov_descricao">Descrição</label>
       <input id="f_mov_descricao" name="descricao" value="${esc(atual?.descricao||"")}"
         placeholder="Ex.: diária do Carlos, material, recebimento do cliente…"></div>
@@ -2835,6 +2867,7 @@ async function openMovimentacaoForm(id=null){
       const rec={id:lancamentoId,obra_id:v.obra_id,tipo,categoria,
         data:v.data||atual?.data||iso(new Date()),valor:valorLanc,
         descricao:(v.descricao||"").trim()};
+      if(v.carro || atual?.carro) rec.carro=v.carro||null;
       if(!(supabaseClient && currentUser && migrationPendingCash)){
         rec.data_vencimento=v.data_vencimento||rec.data;
         rec.competencia=v.competencia||rec.data.slice(0,7);

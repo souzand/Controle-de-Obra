@@ -130,3 +130,9 @@ alter table public.obras
 
 -- 11) Função neste encaixe (categoria do lançamento automático).
 alter table public.alocacoes add column if not exists categoria text;
+
+-- 12) Carro no lançamento (gasto por carro) e status Cancelada.
+alter table public.lancamentos add column if not exists carro text;
+alter table public.obras drop constraint if exists obras_status_check;
+alter table public.obras add constraint obras_status_check
+  check (status in ('planejada','andamento','pausada','concluida','cancelada'));
