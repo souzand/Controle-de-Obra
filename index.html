@@ -503,6 +503,44 @@ function ordemManual(a,b){
 }
 /* Contas da obra: total a receber, entradas, saídas, subcontratado e
    quanto fica para a empresa. */
+function prioridadeSub(l){
+  if(l.tipo!=="saida"||!l.subcontratado_id||valorAberto(l)<=0.004) return null;
+  const o=obra(l.obra_id); if(!o||isOverhead(o)) return null;
+  const fin=obraFinanceiro(o);
+  const recebido=(data.lancamentos||[]).filter(x=>x.obra_id===o.id&&x.tipo==="entrada"&&!ehTransferencia(x))
+    .reduce((t,x)=>t+Number(x.valor_baixado||0),0);
+  const total=fin.totalReceber;
+  if(!(total>0)) return null;
+  const pct=Math.min(1,recebido/total);
+  const modo=l.pagar_sub_modo||"parcial";
+  const liberado=pct>=1?valorAberto(l)
+    :modo==="final"?0:Math.max(0,Math.min(valorAberto(l),Number(l.valor||0)*pct-Number(l.valor_baixado||0)));
+  return {pct,recebido,total,modo,liberado,integral:pct>=1};
+}
+async function alternarModoSub(id){
+  const l=(data.lancamentos||[]).find(x=>x.id===id); if(!l) return;
+  const pr=prioridadeSub(l);
+  if(!pr||pr.integral){ alert("O projeto já foi recebido inteiro: o valor integral é prioridade, não há escolha."); return; }
+  const novo=pr.modo==="final"?"parcial":"final";
+  try{
+    await persist("lancamentos",{...l,pagar_sub_modo:novo});
+    notice(novo==="final"?"⏳ Pagamento do subcontratado segurado até o recebimento total do projeto."
+      :"⭐ Pagamento parcial liberado conforme o recebimento.","ok");
+    render();
+  }catch(err){
+    alert("Erro ao salvar a escolha: "+(err.message||err)+"\nSe for a primeira vez, rode o SQL supabase/atualizacao-prioridade-sub.sql no Supabase do Controle de Obra.");
+  }
+}
+function seloPrioridadeSub(l){
+  const pr=prioridadeSub(l); if(!pr) return "";
+  if(pr.integral) return `<small style="display:block">⭐ <strong>PRIORIDADE integral</strong> — projeto recebido por completo (${money(pr.recebido)} de ${money(pr.total)}): pagar ${money(pr.liberado)}</small>`;
+  const pctTxt=(pr.pct*100).toFixed(0)+"%";
+  return `<small style="display:block">⭐ Projeto recebido ${pctTxt} (${money(pr.recebido)} de ${money(pr.total)}) · `+
+    (pr.modo==="final"
+      ?`pagamento segurado para o final — <button class="btn small" type="button" onclick="alternarModoSub('${l.id}')">Pagar parcial (${money(Math.max(0,Math.min(valorAberto(l),Number(l.valor||0)*pr.pct-Number(l.valor_baixado||0))))})</button>`
+      :`<strong>prioridade parcial: pagar ${money(pr.liberado)}</strong> — <button class="btn small" type="button" onclick="alternarModoSub('${l.id}')">Pagar tudo no final</button>`)+
+    `</small>`;
+}
 function ehTransferencia(l){
   return ["transferência","transferencia"].includes(String(l.categoria||"").toLowerCase());
 }
@@ -2264,7 +2302,7 @@ function renderCashFlow(){
     ${abertas.length?abertas.map(l=>`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <input type="checkbox" class="baixa-check" value="${l.id}" aria-label="Selecionar para baixa">
       <div style="flex:1;min-width:220px"><strong>${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-        <small style="display:block">${esc(obra(l.obra_id)?.nome||"")} · lançado ${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""}${Number(l.valor_baixado||0)>0?" · já baixado "+money(l.valor_baixado):""}</small></div>
+        <small style="display:block">${esc(obra(l.obra_id)?.nome||"")} · lançado ${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""}${Number(l.valor_baixado||0)>0?" · já baixado "+money(l.valor_baixado):""}</small>${seloPrioridadeSub(l)}</div>
       <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong>
       <button class="btn small" type="button" title="Baixa total na conta e data escolhidas acima" onclick="baixaRapida('${l.id}')">✔ Baixar</button>
       <button class="btn small" type="button" onclick="openBaixaForm('${l.id}')">Parcial…</button>
@@ -2698,10 +2736,10 @@ function renderRelatorios(){
     <p style="font-size:15px"><strong>⏳ A receber e próximos vencimentos a pagar</strong>
     <span class="hint">(só valores em aberto, incluindo parciais; subcontratado cuja obra já foi recebida aparece como prioridade)</span></p>
     ${vencimentos.length?vencimentos.map(l=>{
-      const prioridade=l.subcontratado_id&&obrasRecebidas.has(l.obra_id);
+      const prioridade=prioridadeSub(l)&&(prioridadeSub(l).integral||prioridadeSub(l).liberado>0.004);
       return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <div style="flex:1;min-width:240px"><strong>${prioridade?"⭐ PRIORIDADE · ":""}${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · vence ${fmt(l.data_vencimento||l.data)}${l.competencia?" · competência "+esc(l.competencia):""}</small></div>
+      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · vence ${fmt(l.data_vencimento||l.data)}${l.competencia?" · competência "+esc(l.competencia):""}</small>${seloPrioridadeSub(l)}</div>
       <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`;
     }).join(""):'<p class="hint">Nada em aberto. 🎉</p>'}
   </div>`:""}
@@ -2774,7 +2812,7 @@ function renderRelatorios(){
     <div class="rel-rolagem">
     ${filtrados.length?filtrados.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · ${esc(nomeDe(l))} · vence ${fmt(l.data_vencimento||l.data)}</small></div>
+      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · ${esc(nomeDe(l))} · vence ${fmt(l.data_vencimento||l.data)}</small>${seloPrioridadeSub(l)}</div>
       <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`).join("")
       :'<p class="hint">Nada em aberto com esses filtros.</p>'}
     </div>
