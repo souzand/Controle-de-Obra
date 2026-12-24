@@ -717,6 +717,39 @@ function bindEvents(){
   $("#movFiltroStatus").onchange=()=>{ movLimit=100; renderMovimentacao(); };
 }
 
+function melhorarFiltrosBuscaveis(raiz=document){
+  raiz.querySelectorAll("select:not([data-buscavel])").forEach(sel=>{
+    if(sel.options.length<6) return;
+    sel.dataset.buscavel="1";
+    const busca=document.createElement("input");
+    busca.type="search";
+    busca.placeholder="🔎 Digite para filtrar a lista…";
+    busca.setAttribute("aria-label","Buscar na lista");
+    busca.style.cssText="display:block;width:100%;margin:0 0 6px;padding:8px";
+    const listaId="lista-"+Math.random().toString(36).slice(2,9);
+    busca.setAttribute("list",listaId);
+    const datalist=document.createElement("datalist");
+    datalist.id=listaId;
+    datalist.innerHTML=[...sel.options].map(o=>`<option value="${o.textContent.replace(/"/g,"&quot;")}"></option>`).join("");
+    sel.parentNode.insertBefore(busca,sel);
+    sel.parentNode.insertBefore(datalist,sel);
+    busca.addEventListener("input",()=>{
+      const q=busca.value.trim().toLowerCase();
+      let primeiro=null;
+      [...sel.options].forEach(o=>{
+        const combina=!q||o.textContent.toLowerCase().includes(q);
+        o.hidden=!combina;
+        if(combina&&!primeiro&&o.value) primeiro=o;
+      });
+      const exato=[...sel.options].find(o=>o.textContent.toLowerCase()===q);
+      const alvo=exato||(q?primeiro:null);
+      if(alvo&&sel.value!==alvo.value){
+        sel.value=alvo.value;
+        sel.dispatchEvent(new Event("change",{bubbles:true}));
+      }
+    });
+  });
+}
 function render(){
   $$(".tab").forEach(t=>t.classList.toggle("active",t.dataset.view===view));
   ["semana","obras","pessoas","subcontratados","prazos","movimentacao","cashflow","relatorios","ponto","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
@@ -732,6 +765,7 @@ function render(){
     $("#logoutBtn").style.display="none";
   }
   renderStats(); renderBoard(); renderObras(); renderPessoas(); renderSubcontratados(); renderPrazos(); renderMovimentacao(); renderCashFlow(); renderRelatorios(); renderPonto(); renderEquipe(); renderHistorico();
+  melhorarFiltrosBuscaveis();
 }
 
 function renderStats(){
@@ -3355,7 +3389,7 @@ async function deleteLancamento(id){
 }
 
 /* ---------- Formulários ---------- */
-function openModal(html){ $("#modalContent").innerHTML=html; $("#modal").showModal(); }
+function openModal(html){ $("#modalContent").innerHTML=html; $("#modal").showModal(); melhorarFiltrosBuscaveis($("#modalContent")); }
 function closeModal(){ $("#modal").close(); }
 function field(label,name,value="",type="text",extra=""){
   return `<div class="field"><label for="f_${name}">${label}</label>
