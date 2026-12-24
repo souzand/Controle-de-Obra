@@ -535,11 +535,9 @@ function seloPrioridadeSub(l){
   const pr=prioridadeSub(l); if(!pr) return "";
   if(pr.integral) return `<small style="display:block">⭐ <strong>PRIORIDADE integral</strong> — projeto recebido por completo (${money(pr.recebido)} de ${money(pr.total)}): pagar ${money(pr.liberado)}</small>`;
   const pctTxt=(pr.pct*100).toFixed(0)+"%";
-  return `<small style="display:block">⭐ Projeto recebido ${pctTxt} (${money(pr.recebido)} de ${money(pr.total)}) · `+
-    (pr.modo==="final"
-      ?`pagamento segurado para o final — <button class="btn small" type="button" onclick="alternarModoSub('${l.id}')">Pagar parcial (${money(Math.max(0,Math.min(valorAberto(l),Number(l.valor||0)*pr.pct-Number(l.valor_baixado||0))))})</button>`
-      :`<strong>prioridade parcial: pagar ${money(pr.liberado)}</strong> — <button class="btn small" type="button" onclick="alternarModoSub('${l.id}')">Pagar tudo no final</button>`)+
-    `</small>`;
+  if(pr.modo==="final")
+    return `<small style="display:block">⏳ Pagamento do subcontratado no final do recebimento (projeto recebido ${pctTxt}) — volta como prioridade quando o recebimento total for concluído. <button class="btn small" type="button" onclick="alternarModoSub('${l.id}')">Pagar parcial (${money(Math.max(0,Math.min(valorAberto(l),Number(l.valor||0)*pr.pct-Number(l.valor_baixado||0))))})</button></small>`;
+  return `<small style="display:block">⭐ Projeto recebido ${pctTxt} (${money(pr.recebido)} de ${money(pr.total)}) · <strong>prioridade parcial: pagar ${money(pr.liberado)}</strong> — <button class="btn small" type="button" onclick="alternarModoSub('${l.id}')">Pagar tudo no final</button></small>`;
 }
 function ehTransferencia(l){
   return ["transferência","transferencia"].includes(String(l.categoria||"").toLowerCase());
