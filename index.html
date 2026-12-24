@@ -2360,6 +2360,9 @@ function openTransferForm(){
 
 /* ---------- Relatórios ---------- */
 let relatorioAtivo="competencia";
+let carrosAbertos=new Set();
+function nomeCarro(c){ return String(c||"").replace(/^\d+\s*-\s*/,"").trim(); }
+function alternarCarro(c){ carrosAbertos.has(c)?carrosAbertos.delete(c):carrosAbertos.add(c); renderRelatorios(); }
 let filtroAberto={tipo:"mes",inicio:"",fim:"",pessoas:new Set(),categorias:new Set(),tipos:new Set()};
 let obrasAbertasRel=new Set();
 function barraGrafico(rotulo,valor,maximo,classe){
@@ -2552,8 +2555,9 @@ function renderRelatorios(){
     const porCarro=new Map();
     for(const l of lancs){
       if(!l.carro) continue;
-      if(!porCarro.has(l.carro)) porCarro.set(l.carro,[]);
-      porCarro.get(l.carro).push(l);
+      const nome=nomeCarro(l.carro);
+      if(!porCarro.has(nome)) porCarro.set(nome,[]);
+      porCarro.get(nome).push(l);
     }
     return `<div class="relatorio" style="margin:14px 16px 16px">
     <p style="font-size:15px"><strong>🚐 Gasto por carro</strong>
@@ -2565,10 +2569,21 @@ function renderRelatorios(){
         const porCat=new Map();
         for(const l of ls) porCat.set(l.categoria,(porCat.get(l.categoria)||0)+Number(l.valor||0));
         return `<div style="border-top:1px solid var(--line);padding:10px 0">
-          <p style="margin:0"><strong>🚐 ${esc(carro)}</strong> · total <strong>${money(total)}</strong>
-          <span class="hint">(${ls.length} lançamento(s))</span></p>
+          <p style="margin:0"><button type="button" class="linklike" style="font-size:15px"
+            onclick="alternarCarro('${esc(carro).replace(/'/g,"\\'")}')">${carrosAbertos.has(carro)?"−":"+"} 🚐 ${esc(carro)}</button>
+          · total <strong>${money(total)}</strong>
+          <span class="hint">(${ls.length} lançamento(s) — clique para ver o relatório)</span></p>
           <p class="hint" style="margin:4px 0 0">${[...porCat.entries()].sort((a,b)=>b[1]-a[1])
             .map(([c,v])=>`${esc(c)}: ${money(v)}`).join(" · ")}</p>
+          ${carrosAbertos.has(carro)?`<div style="margin-top:8px">
+            ${[...ls].sort((a,b)=>String(a.data).localeCompare(String(b.data))).map(l=>`
+            <div style="display:flex;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)">
+              <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
+              <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))}</small></div>
+              <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong></div>`).join("")}
+            <div style="display:flex;gap:10px;padding:8px 0;border-top:2px solid var(--line)">
+              <strong style="flex:1">Total gasto com ${esc(carro)}</strong><strong>${money(total)}</strong></div>
+          </div>`:""}
         </div>`;
       }).join(""):'<p class="hint">Nenhum lançamento com carro neste período.</p>'}
   </div>`;})():""}
@@ -2809,8 +2824,8 @@ async function openMovimentacaoForm(id=null){
       <select id="f_mov_carro" name="carro">
         <option value="">— sem carro —</option>
         ${[...new Set(["Ford Transit 150","Ford Transit 250","Ford Transit 350","Chevrolet Silverado",
-          ...(data.lancamentos||[]).map(l=>l.carro).filter(Boolean)])].sort()
-          .map(c=>`<option value="${esc(c)}" ${c===atual?.carro?"selected":""}>${esc(c)}</option>`).join("")}
+          ...(data.lancamentos||[]).map(l=>nomeCarro(l.carro)).filter(Boolean)])].sort()
+          .map(c=>`<option value="${esc(c)}" ${c===nomeCarro(atual?.carro)?"selected":""}>${esc(c)}</option>`).join("")}
       </select>
       <span class="hint">Para saber quanto cada carro está gastando.</span></div>
     <div class="field full"><label for="f_mov_descricao">Descrição</label>
