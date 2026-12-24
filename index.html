@@ -503,8 +503,11 @@ function ordemManual(a,b){
 }
 /* Contas da obra: total a receber, entradas, saídas, subcontratado e
    quanto fica para a empresa. */
+function ehTransferencia(l){
+  return ["transferência","transferencia"].includes(String(l.categoria||"").toLowerCase());
+}
 function obraFinanceiro(o){
-  const lancs=(data.lancamentos||[]).filter(l=>l.obra_id===o.id);
+  const lancs=(data.lancamentos||[]).filter(l=>l.obra_id===o.id&&!ehTransferencia(l));
   const entradas=lancs.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
   const saidas=lancs.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
   const valorObra=Number(o.valor||0), extra=Number(o.valor_extra||0);
@@ -928,7 +931,7 @@ function openObraReport(id){
     if(f.tipo==="ano") return dataIso.slice(0,4)===f.valor;
     return true;
   };
-  const lancs=(data.lancamentos||[]).filter(l=>l.obra_id===id)
+  const lancs=(data.lancamentos||[]).filter(l=>l.obra_id===id&&!ehTransferencia(l))
     .filter(l=>buscaLancamento(l,obraReportBusca.trim().toLowerCase()))
     .filter(l=>f.tipo==="competencia" ? (!f.valor||l.competencia===f.valor) : dentro(l.data))
     .sort((a,b)=>b.data.localeCompare(a.data));
@@ -1605,7 +1608,7 @@ const PAPEL={dono:"Dono",admin:"Admin — gerencia acessos e edita",editor:"Edit
 function fechador(id){ return (data.fechadores||[]).find(x=>x.id===id); }
 function percentualOverheadCompetencia(comp){
   const overheadIds=new Set(data.obras.filter(isOverhead).map(o=>o.id));
-  const lancs=(data.lancamentos||[]).filter(l=>(l.competencia||String(l.data||"").slice(0,7))===comp);
+  const lancs=(data.lancamentos||[]).filter(l=>!ehTransferencia(l)&&(l.competencia||String(l.data||"").slice(0,7))===comp);
   const faturado=lancs.filter(l=>l.tipo==="entrada"&&!overheadIds.has(l.obra_id))
     .reduce((t,l)=>t+Number(l.valor||0),0);
   const overhead=lancs.filter(l=>l.tipo==="saida"&&overheadIds.has(l.obra_id))
@@ -2584,7 +2587,7 @@ function renderRelatorios(){
     <div><b class="${saldoContas>=0?"money-in":"money-out"}">${money(saldoContas)}</b><span>Saldo em contas</span></div>
   </div>
   <div class="tabs" style="margin:16px 16px 0">
-    ${[["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"],["receberpagar","💵 A receber / a pagar"],["todasobras","🗂️ Todas as obras"],["carros","🚐 Gasto por carro"],["categorias","🧾 Onde foi o dinheiro"],["comparar","⚖️ Comparar meses"],["fluxo","🌊 Fluxo 30 dias"],["vermelho","🔴 Obras no vermelho"]]
+    ${[["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"],["receberpagar","💵 A receber / a pagar"],["todasobras","🗂️ Todas as obras"],["carros","🚐 Gasto por carro"],["categorias","🧾 Onde foi o dinheiro"],["comparar","⚖️ Comparar meses"],["fluxo","🌊 Fluxo 30 dias"],["vermelho","🔴 Obras no vermelho"],["transferencias","⇄ Transferências"]]
       .map(([v,r])=>`<button class="tab ${relatorioAtivo===v?"active":""}" type="button" onclick="relatorioAtivo='${v}';renderRelatorios()">${r}</button>`).join("")}
     <button class="tab" type="button" onclick="exportarRelatorioExcel()">⬇️ Exportar Excel</button>
   </div>
@@ -2649,6 +2652,28 @@ function renderRelatorios(){
       <strong class="money-out">${money(fin.entradas-fin.saidas)}</strong>
       <button class="btn small" type="button" onclick="openObraReport('${o.id}')">Ver lançamentos</button></div>`).join("")
       :'<p class="hint">Nenhuma obra no vermelho. 🎉</p>'}</div>`;})():""}
+  ${relatorioAtivo==="transferencias"?(()=>{
+    const lista=(data.lancamentos||[]).filter(ehTransferencia)
+      .sort((a,b)=>b.data.localeCompare(a.data));
+    const ent=lista.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
+    const sai=lista.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
+    return `<div class="relatorio" style="margin:14px 16px 16px">
+    <p style="font-size:15px"><strong>⇄ Transferências</strong>
+    <span class="hint">(dinheiro que só mudou de conta: não é receita, não é custo e não entra no Overhead)</span></p>
+    <p>⬆️ Entradas de transferência ${money(ent)} · ⬇️ Saídas de transferência ${money(sai)} · ${lista.length} registro(s)</p>
+    ${lista.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
+      <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
+      <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small></div>
+      <strong>${money(l.valor)}</strong>
+      <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button></div>`).join("")
+      ||'<p class="hint">Nenhuma transferência lançada.</p>'}
+    ${(data.transferencias_contas||[]).length?`<p style="font-size:15px;margin-top:16px"><strong>⇄ Transferências entre contas (Cash Flow)</strong></p>
+    ${(data.transferencias_contas||[]).map(t=>{
+      const o=(data.contas_bancarias||[]).find(x=>x.id===t.conta_origem_id);
+      const d=(data.contas_bancarias||[]).find(x=>x.id===t.conta_destino_id);
+      return `<div style="padding:8px 0;border-top:1px solid var(--line)"><strong>${money(t.valor)}</strong> de ${esc(o?o.nome:"—")} para ${esc(d?d.nome:"—")} em ${fmt(t.data)}${t.descricao?" — "+esc(t.descricao):""}</div>`;
+    }).join("")}`:""}
+    </div>`;})():""}
   ${relatorioAtivo==="competencia"?`<div class="relatorio" style="margin:14px 16px 0">
     <p style="font-size:15px"><strong>📈 Receita × custo por competência</strong></p>
     ${comps.length?comps.map(([comp,v])=>
@@ -2889,7 +2914,7 @@ function renderMovimentacao(){
   const visiveis=todos.slice(0,movLimit);
   const overheadObra=data.obras.find(isOverhead);
   const lancsOverhead=overheadObra
-    ? (data.lancamentos||[]).filter(l=>l.obra_id===overheadObra.id) : [];
+    ? (data.lancamentos||[]).filter(l=>l.obra_id===overheadObra.id&&!ehTransferencia(l)) : [];
   const entradasOverhead=lancsOverhead.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
   const saidasOverhead=lancsOverhead.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
   const saldoOverhead=entradasOverhead-saidasOverhead;
