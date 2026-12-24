@@ -2550,7 +2550,7 @@ function renderRelatorios(){
   </div>`;})():""}
   ${relatorioAtivo==="carros"?(()=>{
     const porCarro=new Map();
-    for(const l of lancamentosPeriodo){
+    for(const l of lancs){
       if(!l.carro) continue;
       if(!porCarro.has(l.carro)) porCarro.set(l.carro,[]);
       porCarro.get(l.carro).push(l);
