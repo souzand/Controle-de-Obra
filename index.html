@@ -3159,6 +3159,15 @@ async function openMovimentacaoForm(id=null){
     <div class="field"><label for="f_mov_recorrencia_qtd">Quantidade de ocorrências</label>
       <input id="f_mov_recorrencia_qtd" name="recorrencia_qtd" type="number" min="1" max="60" step="1" value="1">
       <span class="hint">Ex.: luz dia 01/01, vence 15/01, mensal × 12 → 12 contas vencendo todo dia 15.</span></div>`}
+    <div class="field full"><label class="check">
+      <input type="checkbox" name="ja_baixar" id="f_mov_ja_baixar"
+        onchange="document.getElementById('movBaixaContaRow').style.display=this.checked?'':'none'">
+      ✔ Já baixar este lançamento (entrada ou saída) ao salvar</label>
+      <span class="hint">Nasce baixado na conta escolhida, sem precisar ir ao Conta Cash Flow depois.</span></div>
+    <div class="field full" id="movBaixaContaRow" style="display:none"><label for="f_mov_baixa_conta">Conta da baixa</label>
+      <select id="f_mov_baixa_conta" name="baixa_conta_id">
+        ${(data.contas_bancarias||[]).filter(c=>c.ativo!==false).map(c=>`<option value="${c.id}">${esc(c.nome)}${c.banco?" — "+esc(c.banco):""}</option>`).join("")||'<option value="">Nenhuma conta cadastrada</option>'}
+      </select></div>
     <div class="field"><label for="f_mov_carro">Carro</label>
       <select id="f_mov_carro" name="carro">
         <option value="">— sem carro —</option>
@@ -3302,6 +3311,9 @@ async function openMovimentacaoForm(id=null){
       }
       try{
         await persist("lancamentos",rec);
+        if(v.ja_baixar && v.baixa_conta_id && valorLanc>0){
+          await registrarBaixa(rec.id,v.baixa_conta_id,valorLanc,rec.data);
+        }
       }catch(err){
         // Não deixa arquivo órfão ocupando espaço se o lançamento falhar.
         if(novoArquivoPath) await supabaseClient.storage.from("lancamentos").remove([novoArquivoPath]).catch(()=>{});
