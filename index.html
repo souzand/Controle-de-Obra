@@ -3080,7 +3080,7 @@ async function openMovimentacaoForm(id=null){
       <select id="f_mov_obra" name="obra_id" required>
         ${obrasOrdenadas.map(o=>`<option value="${o.id}" ${o.id===obraSel?"selected":""}>${esc(nomeObra(o))}${!isOverhead(o)&&o.status!=="andamento"?" — "+(STATUS[o.status]||o.status):""}</option>`).join("")}
       </select>
-      <span class="hint">Entrada e saída só para obra <strong>em andamento</strong> (e Overhead). Planejada, pausada e concluída aparecem na lista, mas não aceitam lançamento.</span></div>
+      <span class="hint">Lançamento pode ser feito em obra em <strong>qualquer situação</strong>. Só o encaixe de pessoas/subcontratados exige obra em andamento.</span></div>
     <div class="field full"><label for="f_mov_categoria">Categoria *</label>
       <div class="file-row">
         <select id="f_mov_categoria" name="categoria" required style="flex:1;min-width:200px"></select>
@@ -3212,10 +3212,6 @@ async function openMovimentacaoForm(id=null){
     const categoria=(v.categoria||"").trim();
     if(!v.obra_id){ alert("Escolha Overhead ou uma obra."); return; }
     const obraLanc=obra(v.obra_id);
-    if(obraLanc && !isOverhead(obraLanc) && obraLanc.status!=="andamento" && v.obra_id!==atual?.obra_id){
-      alert(`A obra "${obraLanc.nome}" está ${STATUS[obraLanc.status]||obraLanc.status}. Entrada e saída só podem ser lançadas em obra em andamento (ou Overhead). Altere o registro da obra para "Em andamento" primeiro.`);
-      return;
-    }
     if(!categoria){ alert("Escolha ou cadastre uma categoria."); return; }
     const arquivo=arquivoInput.files?.[0]||null;
     if(arquivo && !uploadDisponivel){
