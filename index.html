@@ -3050,6 +3050,12 @@ async function openMovimentacaoForm(id=null){
     <div class="field"><label for="f_mov_valor">Valor (US$)</label>
       <input id="f_mov_valor" name="valor" type="number" min="0" step="0.01" inputmode="decimal"
         value="${atual&&Number(atual.valor)>0?Number(atual.valor):""}" placeholder="0.00"></div>
+    <div class="field"><label for="f_mov_pessoa">Pessoa (opcional)</label>
+      <select id="f_mov_pessoa" name="pessoa_id">
+        <option value="">Nenhuma</option>
+        ${(data.pessoas||[]).filter(x=>x.ativo!==false||x.id===atual?.pessoa_id).sort(ordemManual).map(x=>`<option value="${x.id}" ${atual?.pessoa_id===x.id?"selected":""}>${esc(x.nome)}${x.ativo===false?" — desativada":""}</option>`).join("")}
+      </select>
+      <span class="hint">Para saber a quem esse lançamento se refere (ex.: diária, tip, reembolso).</span></div>
     <div class="field"><label for="f_mov_sub">Subcontratado (opcional)</label>
       <select id="f_mov_sub" name="subcontratado_id">
         <option value="">Nenhum</option>
@@ -3198,6 +3204,7 @@ async function openMovimentacaoForm(id=null){
       }
       if(!migrationPendingPacote){
         rec.subcontratado_id=v.subcontratado_id||null;
+        rec.pessoa_id=v.pessoa_id||null;
         rec.valor_extra=ehExtra;
       }
       if(!migrationPendingUpload){
