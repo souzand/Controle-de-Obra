@@ -306,6 +306,7 @@
         </select>
         <input type="search" id="movBusca" placeholder="Buscar nome, valor, descrição…">
         <button class="btn" type="button" onclick="openOcorrencias()">🗓️ Ocorrências do dia</button>
+        <button class="btn" type="button" onclick="openUltimos()">🕘 Últimos lançamentos</button>
         <button class="btn primary" id="newMovBtn" type="button">+ Novo lançamento</button>
       </div>
       <div id="movimentacaoList"></div>
@@ -319,6 +320,7 @@
         <p>Contas e bancos com saldo. É aqui que se dá baixa nos lançamentos da Movimentação — inclusive vários de uma vez e baixa parcial.</p></div>
         <div class="spacer"></div>
         <button class="btn" id="newTransferBtn" type="button">⇄ Transferir entre contas</button>
+        <button class="btn" type="button" onclick="openUltimos()">🕘 Últimos lançamentos</button>
         <button class="btn primary" id="newContaBtn" type="button">+ Nova conta</button>
       </div>
       <div id="cashflowList"></div>
@@ -2351,15 +2353,23 @@ async function desativarConta(id){
   try{ await persist("contas_bancarias",{...c,ativo:false}); closeModal(); render(); }
   catch(err){ alert("Erro: "+(err.message||err)); }
 }
+const baixasEmAndamento=new Set();
 async function registrarBaixa(lancamentoId,contaId,valor,dataBaixa){
+  if(baixasEmAndamento.has(lancamentoId)) return; // clique repetido não duplica
   const l=(data.lancamentos||[]).find(x=>x.id===lancamentoId); if(!l) return;
   const aberto=valorAberto(l);
+  if(aberto<=0.004) return; // já totalmente baixado: proibido baixar de novo
   const v=Math.min(Number(valor||0),aberto);
   if(!(v>0)) return;
-  await persist("baixas",{id:uid(),lancamento_id:lancamentoId,conta_id:contaId,
-    valor:v,data_baixa:dataBaixa||iso(new Date()),
-    criado_por_email:currentUser?.email||null});
-  await persist("lancamentos",{...l,valor_baixado:Number(l.valor_baixado||0)+v});
+  baixasEmAndamento.add(lancamentoId);
+  try{
+    await persist("baixas",{id:uid(),lancamento_id:lancamentoId,conta_id:contaId,
+      valor:v,data_baixa:dataBaixa||iso(new Date()),
+      criado_por_email:currentUser?.email||null});
+    const atual=(data.lancamentos||[]).find(x=>x.id===lancamentoId)||l;
+    await persist("lancamentos",{...atual,
+      valor_baixado:Math.min(Number(atual.valor||0),Number(atual.valor_baixado||0)+v)});
+  }finally{ baixasEmAndamento.delete(lancamentoId); }
 }
 function selecionarAbertosVisiveis(){
   document.querySelectorAll(".baixa-check").forEach(x=>x.checked=true);
@@ -2461,6 +2471,39 @@ function buscaLancamento(l,q){
   if(!q) return true;
   const num=q.replace(/[^0-9.,]/g,"").replace(",",".");
   return textoLancamento(l).includes(q)||(num&&Math.abs(Number(l.valor||0)-Number(num))<0.005);
+}
+function openUltimos(){
+  const eventos=[];
+  for(const l of (data.lancamentos||[]))
+    eventos.push({quando:l.updated_at||l.created_at||l.data,tipo:"lancamento",l});
+  for(const b of (data.baixas||[]))
+    eventos.push({quando:b.created_at||b.data_baixa,tipo:"baixa",b});
+  eventos.sort((a,b)=>String(b.quando).localeCompare(String(a.quando)));
+  const fmtQuando=q=>{
+    const d=new Date(q);
+    return isNaN(d)?fmt(String(q).slice(0,10))
+      :d.toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+  };
+  openModal(`<h2>🕘 Últimos lançamentos</h2>
+  <p class="sub">Movimentação e baixas do Cash Flow, mais recentes primeiro. Exclua o lançamento ou estorne a baixa se algo estiver errado.</p>
+  ${eventos.slice(0,80).map(ev=>{
+    if(ev.tipo==="baixa"){
+      const l=(data.lancamentos||[]).find(x=>x.id===ev.b.lancamento_id);
+      const c=(data.contas_bancarias||[]).find(x=>x.id===ev.b.conta_id);
+      return `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
+      <div style="flex:1;min-width:240px"><strong>✔ Baixa ${money(ev.b.valor)}</strong> ${l?"· "+esc(l.categoria)+(l.descricao?" — "+esc(l.descricao):""):""}
+      <small style="display:block">${fmtQuando(ev.quando)} · conta ${esc(c?c.nome:"—")} · baixa de ${fmt(ev.b.data_baixa)}${l?" · "+esc(nomeObra(obra(l.obra_id))):""}</small></div>
+      <button class="btn small danger" type="button" onclick="desfazerBaixa('${ev.b.id}').then(openUltimos)">Estornar baixa</button></div>`;
+    }
+    const l=ev.l;
+    return `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
+    <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️ Entrada":"⬇️ Saída"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
+    <small style="display:block">${fmtQuando(ev.quando)} · ${esc(nomeObra(obra(l.obra_id)))} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small></div>
+    <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong>
+    <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
+    <button class="btn small danger" type="button" onclick="deleteLancamento('${l.id}').then(openUltimos)">Excluir</button></div>`;
+  }).join("")||'<p class="hint">Nada ainda.</p>'}
+  <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
 }
 function openBuscaGlobal(){
   openModal(`<h2>🔎 Busca global</h2>
