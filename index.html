@@ -665,6 +665,36 @@ async function init(){
 }
 
 function bindEvents(){
+  // Trava contra salvar duas vezes: ao enviar qualquer formulário, os
+  // botões dele desligam na hora e um segundo envio é ignorado.
+  // Se der erro e a janela continuar aberta, os botões voltam em 4s.
+  document.addEventListener("submit",e=>{
+    const form=e.target;
+    if(form.dataset.salvando){ e.preventDefault(); e.stopImmediatePropagation(); return; }
+    form.dataset.salvando="1";
+    const botoes=[...form.querySelectorAll("button")];
+    botoes.forEach(b=>{ b.disabled=true; });
+    const submitter=e.submitter;
+    const textoOriginal=submitter?submitter.textContent:"";
+    if(submitter) submitter.textContent="Salvando…";
+    setTimeout(()=>{
+      delete form.dataset.salvando;
+      botoes.forEach(b=>{ b.disabled=false; });
+      if(submitter && document.contains(submitter)) submitter.textContent=textoOriginal;
+    },4000);
+  },true);
+  // Botões de ação fora de formulário (Feito, baixa rápida, concluir…):
+  // segundo clique no mesmo botão em menos de 2s é ignorado.
+  document.addEventListener("click",e=>{
+    const b=e.target.closest("button");
+    if(!b || b.type==="submit") return;
+    if(!/^(✔|✓|💾|Salvar|Confirmar|Feito|Baixar|Dar baixa|Excluir|Estornar)/.test(b.textContent.trim())) return;
+    const agora=Date.now();
+    if(b.dataset.ultimoClique && agora-Number(b.dataset.ultimoClique)<2000){
+      e.preventDefault(); e.stopImmediatePropagation(); return;
+    }
+    b.dataset.ultimoClique=String(agora);
+  },true);
   $$(".tab").forEach(t=>t.addEventListener("click",()=>{ view=t.dataset.view; render(); }));
   $("#prevWeek").onclick=()=>{ weekStart=addDays(weekStart,-7); render(); };
   $("#nextWeek").onclick=()=>{ weekStart=addDays(weekStart,7); render(); };
