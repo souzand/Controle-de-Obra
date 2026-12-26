@@ -1427,12 +1427,12 @@ function separarTelefone(tel){
 }
 function campoTelefone(tel){
   const {ddi,numero}=separarTelefone(tel);
-  return `<div class="field"><label>Telefone / WhatsApp</label>
+  return `<div class="field full"><label>Telefone / WhatsApp</label>
     <div style="display:flex;gap:8px">
-      <select name="telefone_ddi" aria-label="Código do país" style="flex:0 0 150px">
+      <select name="telefone_ddi" aria-label="Código do país" style="flex:0 0 175px;width:auto;min-width:0">
         ${PAISES.map(([c,n])=>`<option value="${c}" ${c===ddi?"selected":""}>+${c} ${n}</option>`).join("")}
       </select>
-      <input name="telefone_numero" type="tel" value="${esc(numero)}" placeholder="número com DDD/área" style="flex:1">
+      <input name="telefone_numero" type="tel" value="${esc(numero)}" placeholder="número com DDD/área" style="flex:1 1 auto;width:auto;min-width:170px;font-size:16px">
     </div>
     <span class="hint">Escolha o país e digite só o número (com código de área). Fica guardado no formato internacional, pronto para o WhatsApp.</span></div>`;
 }
