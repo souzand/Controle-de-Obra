@@ -2776,10 +2776,12 @@ function textoLancamento(l){
     l.pessoa_id?pessoa(l.pessoa_id)?.nome:"",l.subcontratado_id?subcontratado(l.subcontratado_id)?.nome:"",
     String(l.valor||""),money(l.valor),l.data,fmt(l.data)].join(" ").toLowerCase();
 }
+function semAcento(t){ return String(t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase(); }
 function buscaLancamento(l,q){
   if(!q) return true;
+  q=semAcento(q);
   const num=q.replace(/[^0-9.,]/g,"").replace(",",".");
-  return textoLancamento(l).includes(q)||(num&&Math.abs(Number(l.valor||0)-Number(num))<0.005);
+  return semAcento(textoLancamento(l)).includes(q)||(num&&Math.abs(Number(l.valor||0)-Number(num))<0.005);
 }
 function openUltimos(){
   const eventos=[];
@@ -3728,6 +3730,23 @@ function renderMovimentacao(){
     </div>
     ${overheadObra?`<button class="btn small" type="button" onclick="openObraReport('${overheadObra.id}')">Ver lançamentos do Overhead</button>`:""}
   </div>
+  ${q?`<div class="relatorio" style="margin:14px 16px 0">
+    <p style="font-size:15px"><strong>🔎 Lançamentos encontrados para “${esc(busca.value)}”</strong>
+      <span class="hint">(${todos.length} registro(s), incluindo baixados — limpe o filtro para voltar)</span></p>
+    ${todos.length?todos.map(l=>{
+      const bx=Number(l.valor_baixado||0),v=Number(l.valor||0);
+      const situacao=bx>=v-0.004&&v>0?"✅ baixado":bx>0.004?"◐ parcial":"⏳ em aberto";
+      return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
+        <div style="flex:1;min-width:220px">
+          <strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria||"")}</strong> · ${esc(l.descricao||"")}
+          <div class="person-meta">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id))||"")} · ${situacao}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}</div>
+        </div>
+        <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(v)}</strong>
+        <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
+        <button class="btn small danger" type="button" onclick="deleteLancamento('${l.id}')">Excluir</button>
+      </div>`;}).join("")
+      :'<p class="hint">Nenhum lançamento combina com o que você digitou.</p>'}
+  </div>`:""}
   ${saldosHtml}
   <div class="fin-summary" style="margin:14px 16px 16px;grid-template-columns:repeat(4,1fr);cursor:pointer"
     title="Clique para ver as ocorrências por dia" onclick="openOcorrencias()">
