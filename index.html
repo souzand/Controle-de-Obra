@@ -2541,7 +2541,10 @@ function renderCashFlow(){
     </div>`).join(""):'<div class="empty"><h3>Nenhuma conta ainda</h3><p>Clique em “+ Nova conta” e informe o saldo inicial.</p></div>'}
   </div>
   <div class="relatorio" style="margin:14px 16px 0">
-    <p style="font-size:15px"><strong>⏳ Em aberto</strong> <span class="hint">(${abertas.length} lançamento(s) aguardando baixa — marque vários para baixar de uma vez na mesma conta)</span></p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+      <p style="font-size:15px;margin:0"><strong>⏳ Em aberto</strong> <span class="hint">(${abertas.length} lançamento(s) aguardando baixa — marque vários para baixar de uma vez na mesma conta)</span></p>
+      <button class="btn primary" type="button" onclick="openMovimentacaoForm()">+ Novo lançamento</button>
+    </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
       <div class="field" style="margin:0"><label>Conta da baixa</label><select id="baixaConta" class="conta-baixa-select">${contaOptions}</select></div>
       <div class="field" style="margin:0"><label>Data da baixa</label><input type="date" id="baixaData" value="${iso(new Date())}"></div>
