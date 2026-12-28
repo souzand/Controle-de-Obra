@@ -673,7 +673,7 @@ async function init(){
       supabaseClient = window.supabase.createClient(config.url, config.anonKey);
       const {data:sessionData} = await supabaseClient.auth.getSession();
       currentUser = sessionData.session?.user || null;
-      if(currentUser){ await loadFromSupabase(); }
+      if(currentUser){ await loadFromSupabase(); sincronizarReceitasObras(); }
       else { notice("Faça login para carregar suas obras do banco de dados. <button class='btn small primary' onclick='openAuth()'>Entrar</button>"); }
     }catch(e){
       console.error(e);
@@ -2572,6 +2572,19 @@ async function sincronizarReceitaObra(o){
   }
   if(!migrationPendingPacote){ rec.subcontratado_id=null; rec.pessoa_id=null; rec.valor_extra=false; }
   await persist("lancamentos",rec);
+}
+let receitasSincronizadas=false;
+async function sincronizarReceitasObras(){
+  if(receitasSincronizadas||!currentUser) return;
+  receitasSincronizadas=true;
+  let criadas=0;
+  for(const o of (data.obras||[])){
+    if(isOverhead(o)||Number(o.valor||0)<=0) continue;
+    const antes=(data.lancamentos||[]).length;
+    try{ await sincronizarReceitaObra(o); }catch(e){ console.error(e); }
+    if((data.lancamentos||[]).length>antes) criadas++;
+  }
+  if(criadas){ notice(`✔ ${criadas} lançamento(s) de entrada criados a partir do valor das obras que ainda não tinham.`,"ok"); render(); }
 }
 function ordemVencimentoAsc(a,b){
   return String(a.data_vencimento||a.data).localeCompare(String(b.data_vencimento||b.data))
