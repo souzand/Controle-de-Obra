@@ -149,8 +149,27 @@
   .relatorio p{margin:3px 0}
   .legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:13px;padding:12px 16px;border-top:1px solid var(--line)}
   footer{max-width:1440px;margin:auto;padding:0 20px 28px;color:var(--muted);font-size:13px;line-height:1.6}
+  .semanal-controles{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+  .semanal-grupo{border-top:1px solid var(--line);padding:10px 0}
+  .semanal-cabecalho{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+  .semanal-cabecalho .nome{flex:1;min-width:200px;font-size:15px}
+  .semanal-subtotais{display:flex;gap:14px;flex-wrap:wrap;font-size:14px}
+  .semanal-tabela{overflow:auto;margin-top:8px}
+  .semanal-linha{display:grid;grid-template-columns:minmax(260px,2fr) 120px 130px 130px;gap:10px;
+    min-width:720px;padding:7px 0;border-top:1px solid var(--line);align-items:start}
+  .semanal-linha small{display:block;color:var(--muted);margin-top:2px;line-height:1.35}
+  .semanal-linha .num{text-align:right;white-space:nowrap}
+  .semanal-secao{font-weight:800;margin:12px 0 2px}
+  .semanal-saldo{border-top:2px solid var(--line);margin-top:16px;padding-top:12px}
   @media(max-width:640px){main{padding:14px}.form{grid-template-columns:1fr}.week-label{min-width:0;width:100%}.title p{display:none}}
-  @media print{.topbar,.tabs,.stats,.btn,.notice,footer{display:none!important}main{padding:0}.panel{box-shadow:none;border:none}}
+  @media print{.topbar,.tabs,.stats,.btn,.notice,footer{display:none!important}main{padding:0}.panel{box-shadow:none;border:none}
+    body.imprimindo-semanal .topbar,body.imprimindo-semanal main>nav,body.imprimindo-semanal section:not(#view-relatorios),
+    body.imprimindo-semanal #view-relatorios .panel-head,body.imprimindo-semanal #relatoriosList>*:not(#relatorioSemanal),
+    body.imprimindo-semanal .semanal-controles{display:none!important}
+    body.imprimindo-semanal #relatorioSemanal{margin:0!important;border:none;background:#fff}
+    body.imprimindo-semanal #relatorioSemanal .semanal-detalhe{display:block!important}
+    body.imprimindo-semanal .semanal-tabela{overflow:visible}
+    body.imprimindo-semanal .semanal-linha{min-width:0;font-size:12px}}
 </style>
 </head>
 <body>
@@ -2690,6 +2709,7 @@ function openTransferForm(){
 
 /* ---------- Relatórios ---------- */
 let relatorioAtivo="competencia";
+let relSemanal={inicio:iso(startOfWeek(new Date())),agrupar:"pessoas",soAberto:false,abertos:new Set()};
 let carrosAbertos=new Set();
 let obraReportBusca="";
 let cashBusca="",cashTipo="",cashPeriodo="",cashOrdem="vencimento";
@@ -2826,6 +2846,219 @@ function exportarRelatorioExcel(){
   a.download="relatorio-controle-de-obra.csv"; a.click();
   URL.revokeObjectURL(a.href);
 }
+/* ---------- Relatório semanal ----------
+   Semana escolhida pela DATA DO LANÇAMENTO (semana trabalhada), de segunda
+   a domingo. Um agrupamento por vez: pessoas (com subcontratados e
+   "Sem pessoa"), categorias ou centro de custo (obra + Overhead, entradas
+   e saídas separadas). Transferências ficam fora, como em todo relatório. */
+function somasSemanal(lancs){
+  const soma=(tipo,campo)=>lancs.filter(l=>l.tipo===tipo)
+    .reduce((t,l)=>t+(campo==="aberto"?valorAberto(l):Number(l[campo]||0)),0);
+  return {entradas:soma("entrada","valor"),saidas:soma("saida","valor"),
+    recebido:soma("entrada","valor_baixado"),pago:soma("saida","valor_baixado"),
+    aReceber:soma("entrada","aberto"),aPagar:soma("saida","aberto")};
+}
+function nomePessoaLancamento(l){
+  return l.pessoa_id?(pessoa(l.pessoa_id)?.nome||"—")
+    :l.subcontratado_id?(subcontratado(l.subcontratado_id)?.nome||"—"):"";
+}
+function dadosRelatorioSemanal(){
+  const inicio=relSemanal.inicio, fim=addDaysIso(inicio,6);
+  const lancs=(data.lancamentos||[])
+    .filter(l=>!ehTransferencia(l)&&l.data>=inicio&&l.data<=fim)
+    .filter(l=>!relSemanal.soAberto||valorAberto(l)>0.004)
+    .sort((a,b)=>a.data.localeCompare(b.data)||a.tipo.localeCompare(b.tipo));
+  const mapa=new Map();
+  for(const l of lancs){
+    let chave,nome,ordem=0;
+    if(relSemanal.agrupar==="categorias"){
+      nome=String(l.categoria||"").trim()||"Sem categoria";
+      chave="cat:"+nome.toLowerCase(); ordem=nome==="Sem categoria"?99:0;
+    }else if(relSemanal.agrupar==="centro"){
+      const o=obra(l.obra_id);
+      nome=o?nomeObra(o):"Sem obra / centro de custo";
+      chave="obra:"+(l.obra_id||"sem-obra");
+      ordem=!o?98:isOverhead(o)?99:(STATUS_ORDEM[o.status]??9);
+    }else if(l.pessoa_id){
+      nome=pessoa(l.pessoa_id)?.nome||"—"; chave="pessoa:"+l.pessoa_id;
+    }else if(l.subcontratado_id){
+      nome=(subcontratado(l.subcontratado_id)?.nome||"—")+" (subcontratado)";
+      chave="sub:"+l.subcontratado_id;
+    }else{
+      nome="Sem pessoa"; chave="sem-pessoa"; ordem=99;
+    }
+    if(!mapa.has(chave)) mapa.set(chave,{chave,nome,ordem,lancs:[]});
+    mapa.get(chave).lancs.push(l);
+  }
+  const grupos=[...mapa.values()]
+    .map(g=>({...g,...somasSemanal(g.lancs)}))
+    .sort((a,b)=>a.ordem-b.ordem||a.nome.localeCompare(b.nome,"pt-BR"));
+  return {inicio,fim,lancs,grupos,totais:somasSemanal(lancs)};
+}
+function saldoContasAgora(){
+  const contas=(data.contas_bancarias||[]).filter(c=>c.ativo!==false)
+    .map(c=>({nome:c.nome,saldo:saldoConta(c)}));
+  const total=contas.reduce((t,c)=>t+c.saldo,0);
+  const agora=new Date();
+  const quando=agora.toLocaleDateString("pt-BR")+" às "+
+    agora.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
+  const frase=`Saldo em contas hoje, ${quando}: ${money(total)}. `+
+    "É a soma de todas as contas, contando só o que já foi baixado até agora. "+
+    "Os valores em aberto da semana ainda não entraram nem saíram do banco, "+
+    "então esse saldo muda conforme você recebe e paga.";
+  return {contas,total,quando,frase};
+}
+function htmlRelatorioSemanal(){
+  const {inicio,fim,lancs,grupos,totais}=dadosRelatorioSemanal();
+  const saldo=saldoContasAgora();
+  const rotuloAgrupar={pessoas:"por pessoas",categorias:"por categorias",
+    centro:"por centro de custo"}[relSemanal.agrupar];
+  const linhaLanc=l=>`<div class="semanal-linha">
+    <div><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
+      <small>${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))}${nomePessoaLancamento(l)?" · "+esc(nomePessoaLancamento(l)):""} · vence ${fmt(l.data_vencimento||l.data)}</small></div>
+    <span class="num">${money(l.valor)}</span>
+    <span class="num">${money(l.valor_baixado||0)}</span>
+    <strong class="num ${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`;
+  const secao=(titulo,ls,total,baixado,aberto,classe)=>{
+    if(!ls.length) return "";
+    return `<p class="semanal-secao">${titulo}</p><div class="semanal-tabela">
+      <div class="semanal-linha" style="font-weight:700"><span>Lançamento</span>
+        <span class="num">Valor</span><span class="num">Já baixado</span>
+        <span class="num">Em aberto</span></div>
+      ${ls.map(linhaLanc).join("")}
+      <div class="semanal-linha" style="font-weight:800;border-top:2px solid var(--line)">
+        <span>Subtotal — ${titulo.toLowerCase()}</span>
+        <span class="num">${money(total)}</span><span class="num">${money(baixado)}</span>
+        <span class="num ${classe}">${money(aberto)}</span></div></div>`;
+  };
+  return `<div class="relatorio" id="relatorioSemanal" style="margin:14px 16px 16px">
+    <p style="font-size:16px"><strong>📅 Relatório semanal — ${fmt(inicio)} a ${fmt(fim)}</strong>
+      <span class="hint">(pela data do lançamento, semana trabalhada · ${rotuloAgrupar}${relSemanal.soAberto?" · só em aberto":""} · ${lancs.length} lançamento(s))</span></p>
+    <div class="semanal-controles">
+      <button class="btn small" type="button" onclick="mudarSemanaRelatorio(-1)">◀ Semana anterior</button>
+      <button class="btn small" type="button" onclick="irSemanaRelatorio(iso(new Date()))">Esta semana</button>
+      <button class="btn small" type="button" onclick="mudarSemanaRelatorio(1)">Próxima semana ▶</button>
+      <label>Escolher data <input type="date" value="${inicio}"
+        onchange="irSemanaRelatorio(this.value)"></label>
+    </div>
+    <div class="semanal-controles">
+      ${[["pessoas","👷 Pessoas"],["categorias","🧾 Categorias"],["centro","🏠 Centro de custo"]]
+        .map(([v,r])=>`<button class="tab ${relSemanal.agrupar===v?"active":""}" type="button"
+          onclick="agruparRelatorioSemanal('${v}')">${r}</button>`).join("")}
+      <label class="check"><input type="checkbox" ${relSemanal.soAberto?"checked":""}
+        onchange="relSemanal.soAberto=this.checked;renderRelatorios()"> Só em aberto</label>
+      <span class="spacer"></span>
+      <button class="btn small" type="button" onclick="exportarRelatorioSemanalExcel()">⬇️ Exportar Excel</button>
+      <button class="btn small" type="button" onclick="imprimirRelatorioSemanal()">🖨️ Imprimir / PDF</button>
+    </div>
+    <div class="fin-summary" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
+      <div><b class="money-in">${money(totais.entradas)}</b><span>Entradas da semana</span></div>
+      <div><b class="money-out">${money(totais.saidas)}</b><span>Saídas da semana</span></div>
+      <div><b class="money-in">${money(totais.aReceber)}</b><span>A receber em aberto</span></div>
+      <div><b class="money-out">${money(totais.aPagar)}</b><span>A pagar em aberto</span></div>
+      <div><b class="${totais.aReceber-totais.aPagar>=0?"money-in":"money-out"}">${money(totais.aReceber-totais.aPagar)}</b><span>Saldo em aberto</span></div>
+    </div>
+    ${grupos.length?grupos.map(g=>{
+      const chaveCompleta=relSemanal.agrupar+":"+g.chave;
+      const aberto=relSemanal.abertos.has(chaveCompleta);
+      const entradas=g.lancs.filter(l=>l.tipo==="entrada");
+      const saidas=g.lancs.filter(l=>l.tipo==="saida");
+      return `<div class="semanal-grupo">
+        <div class="semanal-cabecalho">
+          <button class="btn small" type="button" data-grupo="${esc(chaveCompleta)}"
+            onclick="alternarGrupoSemanal(this.dataset.grupo)">${aberto?"−":"+"}</button>
+          <span class="nome"><strong>${esc(g.nome)}</strong>
+            <small class="hint" style="display:block">${g.lancs.length} lançamento(s) · entradas ${money(g.entradas)} · saídas ${money(g.saidas)} · já baixado ${money(g.recebido+g.pago)}</small></span>
+          <span class="semanal-subtotais">
+            <span>a pagar <strong class="money-out">${money(g.aPagar)}</strong></span>
+            <span>a receber <strong class="money-in">${money(g.aReceber)}</strong></span>
+          </span>
+        </div>
+        <div class="semanal-detalhe" style="display:${aberto?"block":"none"}">
+          ${secao("Entradas",entradas,g.entradas,g.recebido,g.aReceber,"money-in")}
+          ${secao("Saídas",saidas,g.saidas,g.pago,g.aPagar,"money-out")}
+          <p style="font-weight:800;margin-top:10px">Subtotal ${esc(g.nome)} —
+            a pagar <span class="money-out">${money(g.aPagar)}</span> ·
+            a receber <span class="money-in">${money(g.aReceber)}</span></p>
+        </div>
+      </div>`;}).join("")
+      :'<p class="hint">Nenhum lançamento nesta semana.</p>'}
+    <p style="font-weight:800;border-top:2px solid var(--line);padding-top:12px;margin-top:12px">
+      Total geral da semana — entradas ${money(totais.entradas)} · saídas ${money(totais.saidas)} ·
+      a receber <span class="money-in">${money(totais.aReceber)}</span> ·
+      a pagar <span class="money-out">${money(totais.aPagar)}</span></p>
+    <div class="semanal-saldo">
+      <p><strong>🏦 ${esc(saldo.frase)}</strong></p>
+      ${saldo.contas.map(c=>`<p class="hint">${esc(c.nome)}: <strong>${money(c.saldo)}</strong></p>`).join("")}
+    </div>
+  </div>`;
+}
+function csvRelatorioSemanal(){
+  const {inicio,fim,grupos,totais}=dadosRelatorioSemanal();
+  const saldo=saldoContasAgora();
+  const num=v=>Number(v||0).toFixed(2).replace(".",",");
+  const rotuloAgrupar={pessoas:"Por pessoas",categorias:"Por categorias",
+    centro:"Por centro de custo"}[relSemanal.agrupar];
+  const linhas=[
+    [`Relatório semanal — ${fmt(inicio)} a ${fmt(fim)} (pela data do lançamento)`],
+    [rotuloAgrupar+(relSemanal.soAberto?" · só em aberto":"")],
+    [],
+    ["Grupo","Entrada/Saída","Data","Vencimento","Categoria","Descrição",
+     "Centro de custo","Pessoa/Subcontratado","Valor total","Já recebido/pago",
+     "A receber em aberto","A pagar em aberto"]];
+  const subtotal=(grupo,tipo,total,baixado,aReceber,aPagar)=>
+    linhas.push([grupo,tipo,"","","","","","",num(total),num(baixado),num(aReceber),num(aPagar)]);
+  for(const g of grupos){
+    for(const tipo of ["entrada","saida"]){
+      const ls=g.lancs.filter(l=>l.tipo===tipo);
+      for(const l of ls)
+        linhas.push([g.nome,tipo==="entrada"?"Entrada":"Saída",l.data,
+          l.data_vencimento||l.data,l.categoria,l.descricao||"",
+          nomeObra(obra(l.obra_id)),nomePessoaLancamento(l),
+          num(l.valor),num(l.valor_baixado||0),
+          num(tipo==="entrada"?valorAberto(l):0),
+          num(tipo==="saida"?valorAberto(l):0)]);
+      if(ls.length)
+        subtotal(g.nome+" — Subtotal",tipo==="entrada"?"Entradas":"Saídas",
+          tipo==="entrada"?g.entradas:g.saidas,
+          tipo==="entrada"?g.recebido:g.pago,
+          tipo==="entrada"?g.aReceber:0,tipo==="saida"?g.aPagar:0);
+    }
+  }
+  subtotal("TOTAL GERAL DA SEMANA","Entradas",totais.entradas,totais.recebido,totais.aReceber,0);
+  subtotal("TOTAL GERAL DA SEMANA","Saídas",totais.saidas,totais.pago,0,totais.aPagar);
+  linhas.push([], [saldo.frase]);
+  for(const c of saldo.contas) linhas.push(["Saldo da conta",c.nome,num(c.saldo)]);
+  linhas.push(["Saldo total em contas","",num(saldo.total)]);
+  return "\ufeff"+linhas.map(r=>r.map(c=>`"${String(c??"").replace(/"/g,'""')}"`).join(";")).join("\n");
+}
+function exportarRelatorioSemanalExcel(){
+  const {inicio,fim}=dadosRelatorioSemanal();
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([csvRelatorioSemanal()],{type:"text/csv;charset=utf-8"}));
+  a.download=`relatorio-semanal-${inicio}-a-${fim}-${relSemanal.agrupar}.csv`;
+  a.click(); URL.revokeObjectURL(a.href);
+}
+function imprimirRelatorioSemanal(){
+  document.body.classList.add("imprimindo-semanal");
+  const limpar=()=>document.body.classList.remove("imprimindo-semanal");
+  window.addEventListener("afterprint",limpar,{once:true});
+  window.print(); setTimeout(limpar,1000);
+}
+function mudarSemanaRelatorio(semanas){
+  relSemanal.inicio=addDaysIso(relSemanal.inicio,semanas*7); renderRelatorios();
+}
+function irSemanaRelatorio(dataIso){
+  if(!dataIso) return;
+  relSemanal.inicio=iso(startOfWeek(parseDate(dataIso))); renderRelatorios();
+}
+function agruparRelatorioSemanal(tipo){
+  relSemanal.agrupar=tipo; renderRelatorios();
+}
+function alternarGrupoSemanal(chave){
+  relSemanal.abertos.has(chave)?relSemanal.abertos.delete(chave):relSemanal.abertos.add(chave);
+  renderRelatorios();
+}
 function renderRelatorios(){
   const el=$("#relatoriosList"); if(!el) return;
   const ini=$("#relInicioAno")?$("#relInicioAno").value+"-"+$("#relInicioMes").value:"";
@@ -2886,7 +3119,7 @@ function renderRelatorios(){
       String(a.data_vencimento||a.data).localeCompare(String(b.data_vencimento||b.data));
   }).slice(0,30);
   el.innerHTML=`
-  <div class="fin-summary" style="margin:14px 16px 0;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+  ${relatorioAtivo==="semanal"?"":`<div class="fin-summary" style="margin:14px 16px 0;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
     <div><b class="money-in">${money(receita)}</b><span>Receita do período</span></div>
     <div><b class="money-out">${money(custos)}</b><span>Custos do período</span></div>
     <div><b class="${lucro>=0?"money-in":"money-out"}">${money(lucro)}</b><span>${lucro>=0?"Lucro líquido":"Prejuízo"} (${margem.toFixed(1).replace(".",",")}%)</span></div>
@@ -2895,12 +3128,13 @@ function renderRelatorios(){
     <div><b class="money-in">${money(aReceber)}</b><span>A receber em aberto</span></div>
     <div><b class="money-out">${money(aPagar)}</b><span>A pagar em aberto</span></div>
     <div><b class="${saldoContas>=0?"money-in":"money-out"}">${money(saldoContas)}</b><span>Saldo em contas</span></div>
-  </div>
+  </div>`}
   <div class="tabs" style="margin:16px 16px 0">
-    ${[["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"],["receberpagar","💵 A receber / a pagar"],["todasobras","🗂️ Todas as obras"],["carros","🚐 Gasto por carro"],["categorias","🧾 Onde foi o dinheiro"],["comparar","⚖️ Comparar meses"],["fluxo","🌊 Fluxo 30 dias"],["vermelho","🔴 Obras no vermelho"],["transferencias","⇄ Transferências"]]
+    ${[["semanal","📅 Relatório semanal"],["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"],["receberpagar","💵 A receber / a pagar"],["todasobras","🗂️ Todas as obras"],["carros","🚐 Gasto por carro"],["categorias","🧾 Onde foi o dinheiro"],["comparar","⚖️ Comparar meses"],["fluxo","🌊 Fluxo 30 dias"],["vermelho","🔴 Obras no vermelho"],["transferencias","⇄ Transferências"]]
       .map(([v,r])=>`<button class="tab ${relatorioAtivo===v?"active":""}" type="button" onclick="relatorioAtivo='${v}';renderRelatorios()">${r}</button>`).join("")}
-    <button class="tab" type="button" onclick="exportarRelatorioExcel()">⬇️ Exportar Excel</button>
+    <button class="tab" type="button" onclick="${relatorioAtivo==="semanal"?"exportarRelatorioSemanalExcel()":"exportarRelatorioExcel()"}">⬇️ Exportar Excel</button>
   </div>
+  ${relatorioAtivo==="semanal"?htmlRelatorioSemanal():""}
   ${relatorioAtivo==="categorias"?(()=>{
     const porCat=new Map();
     for(const l of lancs.filter(x=>x.tipo==="saida"))
