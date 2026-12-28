@@ -345,7 +345,6 @@
         <p>Contas e bancos com saldo. É aqui que se dá baixa nos lançamentos da Movimentação — inclusive vários de uma vez e baixa parcial.</p></div>
         <div class="spacer"></div>
         <button class="btn" id="newTransferBtn" type="button">⇄ Transferir entre contas</button>
-        <button class="btn" type="button" onclick="openUltimos()">🕘 Últimos lançamentos</button>
         <button class="btn primary" id="newContaBtn" type="button">+ Nova conta</button>
       </div>
       <div id="cashflowList"></div>
@@ -2543,7 +2542,10 @@ function renderCashFlow(){
   <div class="relatorio" style="margin:14px 16px 0">
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
       <p style="font-size:15px;margin:0"><strong>⏳ Em aberto</strong> <span class="hint">(${abertas.length} lançamento(s) aguardando baixa — marque vários para baixar de uma vez na mesma conta)</span></p>
-      <button class="btn primary" type="button" onclick="openMovimentacaoForm()">+ Novo lançamento</button>
+      <div style="display:flex;flex-direction:column;gap:8px;align-items:stretch">
+        <button class="btn primary" type="button" onclick="openMovimentacaoForm()">+ Novo lançamento</button>
+        <button class="btn" type="button" onclick="openUltimos()">🕘 Últimos lançamentos</button>
+      </div>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
       <div class="field" style="margin:0"><label>Conta da baixa</label><select id="baixaConta" class="conta-baixa-select">${contaOptions}</select></div>
