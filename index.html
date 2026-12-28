@@ -356,7 +356,7 @@
     <div class="panel">
       <div class="panel-head">
         <div><h2>Relatórios</h2>
-        <p>Indicadores da empresa, das obras e dos serviços. Para filtrar, escolha o mês/ano em “Competência de” e “até” (ex.: dez/2026 até jan/2027). Sem preencher, mostra todo o período.</p></div>
+        <p>Relatórios financeiros da empresa. Os filtros abaixo (período, obras, pessoas, carros, categorias, tipo, situação e busca) valem para <strong>todos</strong> os relatórios e para os indicadores. Competência de/até aqui no topo; atalhos de semana/mês/ano na caixa de filtros.</p></div>
         <div class="spacer"></div>
         <label>Competência de
           <select id="relInicioMes"></select>
@@ -772,8 +772,8 @@ function bindEvents(){
   };
   periodoAnoAtual();
   for(const id of ["#relInicioMes","#relInicioAno","#relFimMes","#relFimAno"])
-    $(id).onchange=renderRelatorios;
-  $("#relLimpar").onclick=()=>{ periodoAnoAtual(); renderRelatorios(); };
+    $(id).onchange=()=>{ relFiltro.dataIni=""; relFiltro.dataFim=""; relFiltro.rotuloPeriodo=""; renderRelatorios(); };
+  $("#relLimpar").onclick=()=>{ periodoAnoAtual(); relFiltro.dataIni=""; relFiltro.dataFim=""; relFiltro.rotuloPeriodo="Ano atual"; renderRelatorios(); };
   $("#newTransferBtn").onclick=()=>openTransferForm();
   $("#movFiltroObra").onchange=()=>{ movLimit=100; renderMovimentacao(); };
   $("#movFiltroTipo").onchange=()=>{ movLimit=100; renderMovimentacao(); };
@@ -2991,7 +2991,7 @@ function openTransferForm(){
 }
 
 /* ---------- Relatórios ---------- */
-let relatorioAtivo="competencia";
+let relatorioAtivo="todasobras";
 let relSemanal={inicio:iso(startOfWeek(new Date())),agrupar:"pessoas",abertos:new Set()};
 let carrosAbertos=new Set();
 let obraReportBusca="";
@@ -3128,13 +3128,8 @@ function limparFiltroObrasRel(){
 // Exporta (CSV Excel) os lancamentos do periodo das obras selecionadas
 // em Todas as obras; sem selecao, exporta todas.
 function exportarObrasSelecionadas(){
-  const ini=$("#relInicioAno")?$("#relInicioAno").value+"-"+$("#relInicioMes").value:"";
-  const fim=$("#relFimAno")?$("#relFimAno").value+"-"+$("#relFimMes").value:"";
   const linhas=[["Obra","Data","Vencimento","Competência","Tipo","Categoria","Descrição","Pessoa/Sub","Valor","Baixado","Em aberto","Baixa (conta e data)"]];
-  const lista=(data.lancamentos||[]).filter(l=>!ehTransferencia(l))
-    .filter(l=>{const comp=l.competencia||String(l.data||"").slice(0,7);
-      return (!ini||comp>=ini)&&(!fim||comp<=fim);})
-    .filter(l=>!obrasFiltroRel.size||obrasFiltroRel.has(l.obra_id))
+  const lista=lancsFiltradosRel()
     .sort((a,b)=>nomeObra(obra(a.obra_id)).localeCompare(nomeObra(obra(b.obra_id)))
       ||ordemCronologicaAsc("data")(a,b));
   for(const l of lista){
@@ -3162,9 +3157,8 @@ function barraGrafico(rotulo,valor,maximo,classe){
     <strong style="min-width:110px;text-align:right">${money(valor)}</strong></div>`;
 }
 function exportarRelatorioExcel(){
-  const semTransf=l=>!["transferência","transferencia"].includes(String(l.categoria||"").toLowerCase());
   const linhas=[["Data","Vencimento","Competência","Tipo","Categoria","Descrição","Obra","Pessoa/Sub","Valor","Baixado","Em aberto","Carro"]];
-  for(const l of (data.lancamentos||[]).filter(semTransf).sort((a,b)=>a.data.localeCompare(b.data))){
+  for(const l of lancsFiltradosRel().sort((a,b)=>a.data.localeCompare(b.data))){
     linhas.push([l.data,l.data_vencimento||"",l.competencia||"",l.tipo,l.categoria,l.descricao||"",
       nomeObra(obra(l.obra_id)),
       l.pessoa_id?pessoa(l.pessoa_id)?.nome||"":l.subcontratado_id?subcontratado(l.subcontratado_id)?.nome||"":"",
@@ -3374,6 +3368,7 @@ function dadosRelatorioSemanal(){
   const encaixeDaSemana=l=>!!l.alocacao_id&&l.data>=inicio&&l.data<=fim;
   const lancs=(data.lancamentos||[])
     .filter(l=>!ehTransferencia(l)&&valorAberto(l)>0.004)
+    .filter(l=>typeof passaFiltroRel!=="function"||passaFiltroRel(l,{ignorarPeriodo:true}))
     .filter(l=>venceNaSemana(l)||encaixeDaSemana(l))
     .sort(ordemVencimentoAsc);
   const mapa=new Map();
@@ -3570,16 +3565,240 @@ function alternarGrupoSemanal(chave){
   relSemanal.abertos.has(chave)?relSemanal.abertos.delete(chave):relSemanal.abertos.add(chave);
   renderRelatorios();
 }
-function renderRelatorios(){
-  const el=$("#relatoriosList"); if(!el) return;
+/* ---------- Filtros globais de Relatórios ----------
+   Um único conjunto de filtros no topo vale para TODOS os relatórios
+   (KPIs, por obra, caixa, competência, comparativo, agrupado, a
+   receber/a pagar, material, transferências e semanal). Período:
+   competência de/até (seletores do cabeçalho) OU intervalo de datas
+   (atalhos de semana / período escolhido). Transferências ficam fora
+   dos relatórios financeiros; só aparecem na janela própria. */
+let relFiltro={pessoas:new Set(),carros:new Set(),categorias:new Set(),
+  tipo:"",situacao:"",busca:"",dataIni:"",dataFim:"",rotuloPeriodo:""};
+let relAbertos=new Set();
+let relComparativoModo="mes";
+let relAgrupadoPor="pessoas";
+function nomePessoaRel(l){
+  return l.pessoa_id?(pessoa(l.pessoa_id)?.nome||"—")
+    :l.subcontratado_id?(subcontratado(l.subcontratado_id)?.nome||"—"):"—";
+}
+function competenciaLanc(l){ return l.competencia||String(l.data||"").slice(0,7); }
+function periodoCompRel(){
   const ini=$("#relInicioAno")?$("#relInicioAno").value+"-"+$("#relInicioMes").value:"";
   const fim=$("#relFimAno")?$("#relFimAno").value+"-"+$("#relFimMes").value:"";
-  const noPeriodo=l=>{
-    const comp=l.competencia||String(l.data||"").slice(0,7);
-    return (!ini||comp>=ini)&&(!fim||comp<=fim);
+  return {ini,fim};
+}
+function passaFiltroRel(l,opts={}){
+  if(!opts.transferencias&&ehTransferencia(l)) return false;
+  if(!opts.ignorarPeriodo){
+    if(relFiltro.dataIni||relFiltro.dataFim){
+      const d=String(l.data||"");
+      if(relFiltro.dataIni&&d<relFiltro.dataIni) return false;
+      if(relFiltro.dataFim&&d>relFiltro.dataFim) return false;
+    }else{
+      const {ini,fim}=periodoCompRel();
+      const comp=competenciaLanc(l);
+      if(ini&&comp<ini) return false;
+      if(fim&&comp>fim) return false;
+    }
+  }
+  if(obrasFiltroRel.size&&!obrasFiltroRel.has(l.obra_id)) return false;
+  if(relFiltro.pessoas.size&&!relFiltro.pessoas.has(nomePessoaRel(l))) return false;
+  if(relFiltro.carros.size&&!relFiltro.carros.has(nomeCarro(l.carro))) return false;
+  if(relFiltro.categorias.size&&!relFiltro.categorias.has(l.categoria)) return false;
+  if(relFiltro.tipo&&l.tipo!==relFiltro.tipo) return false;
+  if(relFiltro.situacao){
+    const bx=Number(l.valor_baixado||0),v=Number(l.valor||0);
+    const sit=bx>=v-0.004&&v>0?"baixado":bx>0.004?"parcial":"aberto";
+    if(sit!==relFiltro.situacao) return false;
+  }
+  if(relFiltro.busca&&!buscaLancamento(l,relFiltro.busca.trim().toLowerCase())) return false;
+  return true;
+}
+function lancsFiltradosRel(opts={}){
+  return (data.lancamentos||[]).filter(l=>passaFiltroRel(l,opts));
+}
+function relFiltroAdd(campo,valor){
+  if(!valor) return;
+  if(campo==="obras") obrasFiltroRel.add(valor); else relFiltro[campo].add(valor);
+  renderRelatorios(); melhorarFiltrosBuscaveis();
+}
+function relFiltroRemover(campo,valor){
+  if(campo==="obras") obrasFiltroRel.delete(valor); else relFiltro[campo].delete(valor);
+  renderRelatorios(); melhorarFiltrosBuscaveis();
+}
+function limparFiltrosRel(){
+  obrasFiltroRel.clear();
+  relFiltro={pessoas:new Set(),carros:new Set(),categorias:new Set(),
+    tipo:"",situacao:"",busca:"",dataIni:"",dataFim:"",rotuloPeriodo:""};
+  renderRelatorios(); melhorarFiltrosBuscaveis();
+}
+function alternarAbertoRel(chave){
+  relAbertos.has(chave)?relAbertos.delete(chave):relAbertos.add(chave);
+  renderRelatorios();
+}
+function atalhoPeriodoRel(tipo){
+  const hoje=new Date();
+  const setComp=(ini,fim,rotulo)=>{
+    relFiltro.dataIni=""; relFiltro.dataFim=""; relFiltro.rotuloPeriodo=rotulo;
+    $("#relInicioMes").value=String(ini.getMonth()+1).padStart(2,"0");
+    $("#relInicioAno").value=String(ini.getFullYear());
+    $("#relFimMes").value=String(fim.getMonth()+1).padStart(2,"0");
+    $("#relFimAno").value=String(fim.getFullYear());
   };
-  const semTransferencia=l=>!["transferência","transferencia"].includes(String(l.categoria||"").toLowerCase());
-  const lancs=(data.lancamentos||[]).filter(l=>noPeriodo(l)&&semTransferencia(l));
+  const setDatas=(ini,fim,rotulo)=>{
+    relFiltro.dataIni=iso(ini); relFiltro.dataFim=iso(fim);
+    relFiltro.rotuloPeriodo=rotulo;
+  };
+  if(tipo.startsWith("semana")){
+    const seg=startOfWeek(hoje);
+    const desloc=tipo==="semana-passada"?-7:tipo==="semana-proxima"?7:0;
+    const ini=addDays(seg,desloc);
+    relSemanal.inicio=iso(ini);
+    setDatas(ini,addDays(ini,6),
+      (tipo==="semana-passada"?"Semana passada":tipo==="semana-proxima"?"Próxima semana":"Esta semana")
+      +" ("+fmt(iso(ini))+" a "+fmt(iso(addDays(ini,6)))+")");
+  }else if(tipo.startsWith("mes")){
+    const desloc=tipo==="mes-passado"?-1:tipo==="mes-proximo"?1:0;
+    const ini=new Date(hoje.getFullYear(),hoje.getMonth()+desloc,1);
+    setComp(ini,ini,tipo==="mes-passado"?"Mês passado":tipo==="mes-proximo"?"Próximo mês":"Este mês");
+  }else if(tipo.startsWith("ano")){
+    const desloc=tipo==="ano-passado"?-1:tipo==="ano-proximo"?1:0;
+    setComp(new Date(hoje.getFullYear()+desloc,0,1),
+      new Date(hoje.getFullYear()+desloc,11,31),
+      tipo==="ano-passado"?"Ano passado":tipo==="ano-proximo"?"Próximo ano":"Ano atual");
+  }else if(tipo==="tudo"){
+    setComp(new Date(hoje.getFullYear()-5,0,1),new Date(hoje.getFullYear()+2,11,31),"Todo o período");
+  }
+  renderRelatorios(); melhorarFiltrosBuscaveis();
+}
+function htmlFiltrosRel(){
+  const obrasOrdenadas=[...data.obras].sort((a,b)=>
+    (isOverhead(a)-isOverhead(b))||
+    ((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9))||
+    a.nome.localeCompare(b.nome));
+  const pessoasDisp=[...new Set((data.lancamentos||[]).map(nomePessoaRel))].sort();
+  const carrosDisp=[...new Set((data.lancamentos||[]).map(l=>nomeCarro(l.carro)).filter(Boolean))].sort();
+  const catsDisp=[...new Set((data.lancamentos||[]).filter(l=>!ehTransferencia(l)).map(l=>l.categoria).filter(Boolean))].sort();
+  const multi=(campo,rotulo,opcoes,conjunto,rotuloOpcao)=>`
+    <div class="field" style="margin:0;min-width:190px;flex:1"><label>${rotulo}</label>
+      <select onchange="relFiltroAdd('${campo}',this.value)">
+        <option value="">Todas — escolha para filtrar…</option>
+        ${opcoes.filter(o=>!conjunto.has(o.valor))
+          .map(o=>`<option value="${esc(o.valor)}">${esc(rotuloOpcao?rotuloOpcao(o):o.valor)}</option>`).join("")}
+      </select>
+      ${conjunto.size?`<p style="margin:6px 0 0">${[...conjunto].map(v=>
+        `<span class="status" style="margin-right:6px">${esc(campo==="obras"?nomeObra(obra(v)):v)}
+         <button type="button" class="linklike" title="Tirar do filtro"
+           onclick="relFiltroRemover('${campo}',this.dataset.v)" data-v="${esc(v)}">✕</button></span>`).join("")}</p>`:""}
+    </div>`;
+  const {ini,fim}=periodoCompRel();
+  const rotuloPeriodo=relFiltro.rotuloPeriodo||
+    (relFiltro.dataIni||relFiltro.dataFim
+      ? "Datas "+fmt(relFiltro.dataIni||"")+" a "+fmt(relFiltro.dataFim||"")
+      : "Competência "+ini+" até "+fim);
+  return `<div class="relatorio" style="margin:14px 16px 0">
+    <p style="font-size:15px;margin:0"><strong>🔎 Filtros (valem para todos os relatórios)</strong>
+    <span class="hint">período atual: <strong>${esc(rotuloPeriodo)}</strong> · competência de/até fica no topo da aba</span></p>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0">
+      ${[["semana-passada","Semana passada"],["semana-atual","Esta semana"],["semana-proxima","Próxima semana"],
+         ["mes-passado","Mês passado"],["mes-atual","Este mês"],["mes-proximo","Próximo mês"],
+         ["ano-passado","Ano passado"],["ano-atual","Ano atual"],["ano-proximo","Próximo ano"],["tudo","Todo o período"]]
+        .map(([v,r])=>`<button class="btn small" type="button" onclick="atalhoPeriodoRel('${v}')">${r}</button>`).join("")}
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+      <div class="field" style="margin:0"><label>Período escolhido — de</label>
+        <input type="date" value="${relFiltro.dataIni}"
+          onchange="relFiltro.dataIni=this.value;relFiltro.rotuloPeriodo='';renderRelatorios()"></div>
+      <div class="field" style="margin:0"><label>até</label>
+        <input type="date" value="${relFiltro.dataFim}"
+          onchange="relFiltro.dataFim=this.value;relFiltro.rotuloPeriodo='';renderRelatorios()"></div>
+      ${relFiltro.dataIni||relFiltro.dataFim?`<button class="btn" type="button"
+        onclick="relFiltro.dataIni='';relFiltro.dataFim='';relFiltro.rotuloPeriodo='';renderRelatorios();melhorarFiltrosBuscaveis()">✕ Voltar à competência</button>`:""}
+      <div class="field" style="margin:0;min-width:170px"><label>Tipo</label>
+        <select onchange="relFiltro.tipo=this.value;renderRelatorios()">
+          <option value="" ${!relFiltro.tipo?"selected":""}>Entrada e saída</option>
+          <option value="entrada" ${relFiltro.tipo==="entrada"?"selected":""}>⬆️ Só entrada</option>
+          <option value="saida" ${relFiltro.tipo==="saida"?"selected":""}>⬇️ Só saída</option>
+        </select></div>
+      <div class="field" style="margin:0;min-width:170px"><label>Situação</label>
+        <select onchange="relFiltro.situacao=this.value;renderRelatorios()">
+          <option value="" ${!relFiltro.situacao?"selected":""}>Todas</option>
+          <option value="aberto" ${relFiltro.situacao==="aberto"?"selected":""}>⏳ Em aberto</option>
+          <option value="parcial" ${relFiltro.situacao==="parcial"?"selected":""}>◐ Parcial</option>
+          <option value="baixado" ${relFiltro.situacao==="baixado"?"selected":""}>✅ Baixado</option>
+        </select></div>
+      <div class="field" style="margin:0;min-width:200px;flex:1"><label>Buscar texto</label>
+        <input id="relBusca" type="search" placeholder="Nome, valor, descrição…"
+          value="${esc(relFiltro.busca)}"
+          oninput="relFiltro.busca=this.value;renderRelatorios()"></div>
+      <button class="btn" type="button" onclick="limparFiltrosRel()">✕ Limpar filtros</button>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:start;margin-top:10px">
+      ${multi("obras","Obras (uma ou várias)",
+        obrasOrdenadas.map(o=>({valor:o.id,obra:o})),obrasFiltroRel,
+        o=>nomeObra(o.obra)+" ("+(STATUS[o.obra.status]||o.obra.status)+")")}
+      ${multi("pessoas","Pessoas / subcontratados",pessoasDisp.map(v=>({valor:v})),relFiltro.pessoas)}
+      ${multi("carros","Carros",carrosDisp.map(v=>({valor:v})),relFiltro.carros)}
+      ${multi("categorias","Categorias (uma ou várias)",catsDisp.map(v=>({valor:v})),relFiltro.categorias)}
+    </div>
+  </div>`;
+}
+/* Gráfico de barras agrupadas (receita × custo) + lucro, SVG puro. */
+function graficoReceitaCusto(dados){
+  if(!dados.length) return '<p class="hint">Sem dados para o gráfico.</p>';
+  const W=Math.max(520,dados.length*86),H=250,base=205,topo=25;
+  const maximo=Math.max(1,...dados.flatMap(d=>[d.receita,d.custo,Math.abs(d.lucro)]));
+  const y=v=>base-(v/maximo)*(base-topo);
+  const larguraGrupo=(W-60)/dados.length, larguraBarra=Math.min(26,larguraGrupo/3);
+  let svg=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto" role="img" aria-label="Gráfico receita versus custo">`;
+  svg+=`<line x1="40" y1="${base}" x2="${W-10}" y2="${base}" stroke="var(--line)" stroke-width="2"/>`;
+  const pontosLucro=[];
+  dados.forEach((d,i)=>{
+    const x=50+i*larguraGrupo;
+    svg+=`<rect x="${x}" y="${y(d.receita)}" width="${larguraBarra}" height="${Math.max(0,base-y(d.receita))}" fill="#2e9e5b" rx="3"><title>${esc(d.rotulo)} receita ${money(d.receita)}</title></rect>`;
+    svg+=`<rect x="${x+larguraBarra+3}" y="${y(d.custo)}" width="${larguraBarra}" height="${Math.max(0,base-y(d.custo))}" fill="#d64545" rx="3"><title>${esc(d.rotulo)} custo ${money(d.custo)}</title></rect>`;
+    pontosLucro.push((x+larguraBarra)+","+y(Math.max(0,d.lucro)));
+    svg+=`<text x="${x+larguraBarra}" y="${base+18}" text-anchor="middle" font-size="11" fill="currentColor">${esc(d.rotulo)}</text>`;
+  });
+  if(pontosLucro.length>1)
+    svg+=`<polyline points="${pontosLucro.join(" ")}" fill="none" stroke="#e8a33d" stroke-width="2.5"/>`;
+  dados.forEach((d,i)=>{
+    const x=50+i*larguraGrupo+larguraBarra;
+    svg+=`<circle cx="${x}" cy="${y(Math.max(0,d.lucro))}" r="3.5" fill="#e8a33d"><title>${esc(d.rotulo)} lucro ${money(d.lucro)}</title></circle>`;
+  });
+  svg+="</svg>";
+  return `<div style="overflow-x:auto">${svg}</div>
+  <p class="hint"><span style="color:#2e9e5b">■</span> Receita
+  <span style="color:#d64545">■</span> Custo
+  <span style="color:#e8a33d">●—</span> Lucro (passe o mouse para ver os valores)</p>`;
+}
+function agruparPorPeriodo(lancs,modo){
+  const mapa=new Map();
+  for(const l of lancs){
+    const comp=competenciaLanc(l);
+    const chave=modo==="ano"?comp.slice(0,4):comp;
+    if(!mapa.has(chave)) mapa.set(chave,{chave,receita:0,custo:0,lancs:[]});
+    const g=mapa.get(chave);
+    if(l.tipo==="entrada") g.receita+=Number(l.valor||0); else g.custo+=Number(l.valor||0);
+    g.lancs.push(l);
+  }
+  return [...mapa.values()].sort((a,b)=>a.chave.localeCompare(b.chave))
+    .map(g=>({...g,lucro:g.receita-g.custo,
+      margem:g.receita>0?(g.receita-g.custo)/g.receita*100:null}));
+}
+function linhaLancRel(l,extra=""){
+  return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)">
+    <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
+    <small style="display:block">${fmt(l.data)} · competência ${esc(competenciaLanc(l))} · ${esc(nomeObra(obra(l.obra_id)))}${nomePessoaLancamento(l)?" · "+esc(nomePessoaLancamento(l)):""}${l.carro?" · 🚐 "+esc(nomeCarro(l.carro)):""} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}${extra}</small>${infoBaixaHtml(l)}</div>
+    <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong>
+    ${botaoVerArquivo(l)}
+    <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button></div>`;
+}
+function renderRelatorios(){
+  const el=$("#relatoriosList"); if(!el) return;
+  const focoBusca=focoBuscaAtual("relBusca");
+  const lancs=lancsFiltradosRel();
+  const abertos=lancs.filter(l=>valorAberto(l)>0.004);
   const receita=lancs.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
   const custos=lancs.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
   const lucro=receita-custos;
@@ -3588,90 +3807,247 @@ function renderRelatorios(){
   const custoOverhead=lancs.filter(l=>l.tipo==="saida"&&overheadIds.has(l.obra_id))
     .reduce((t,l)=>t+Number(l.valor||0),0);
   const maoObra=lancs.filter(l=>l.tipo==="saida"&&
-    ["mão de obra","runner","subcontratados"].includes(String(l.categoria||"").toLowerCase()))
+    ["mão de obra","runner","subcontratados","helper"].includes(String(l.categoria||"").toLowerCase()))
     .reduce((t,l)=>t+Number(l.valor||0),0);
-  const abertos=(data.lancamentos||[]).filter(l=>valorAberto(l)>0.004&&semTransferencia(l));
   const aReceber=abertos.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+valorAberto(l),0);
   const aPagar=abertos.filter(l=>l.tipo==="saida").reduce((t,l)=>t+valorAberto(l),0);
   const saldoContas=(data.contas_bancarias||[]).filter(c=>c.ativo!==false)
     .reduce((t,c)=>t+saldoConta(c),0);
   const pct=v=>receita>0?(v/receita*100).toFixed(1).replace(".",",")+"%":"—";
-  // receita x custo por competência
-  const porComp=new Map();
-  for(const l of lancs){
-    const comp=l.competencia||String(l.data||"").slice(0,7);
-    const atual=porComp.get(comp)||{receita:0,custo:0};
-    if(l.tipo==="entrada") atual.receita+=Number(l.valor||0); else atual.custo+=Number(l.valor||0);
-    porComp.set(comp,atual);
-  }
-  const comps=[...porComp.entries()].sort((a,b)=>a[0].localeCompare(b[0])).slice(-12);
-  const maxComp=Math.max(0,...comps.flatMap(([,v])=>[v.receita,v.custo]));
-  // lucro por obra
-  const porObra=data.obras.filter(o=>!isOverhead(o)).map(o=>{
-    const ls=lancs.filter(l=>l.obra_id===o.id);
-    const r=ls.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
-    const c=ls.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
-    return {o,receita:r,custo:c,lucro:r-c,margem:r>0?(r-c)/r*100:null};
-  }).filter(x=>x.receita||x.custo).sort((a,b)=>b.lucro-a.lucro);
-  const maxObra=Math.max(0,...porObra.map(x=>Math.abs(x.lucro)));
-  // custo por pessoa/sub
-  const custoPessoa=new Map();
-  for(const l of lancs.filter(x=>x.tipo==="saida"&&(x.pessoa_id||x.subcontratado_id))){
-    const nome=l.pessoa_id?(pessoa(l.pessoa_id)?.nome||"—"):(subcontratado(l.subcontratado_id)?.nome||"—");
-    custoPessoa.set(nome,(custoPessoa.get(nome)||0)+Number(l.valor||0));
-  }
-  const pessoasCusto=[...custoPessoa.entries()].sort((a,b)=>b[1]-a[1]);
-  // vencimentos em aberto: mais vencido primeiro (prioridade do sub é só selo)
-  const vencimentos=[...abertos].sort(ordemVencimentoAsc).slice(0,30);
-  el.innerHTML=`
-  ${relatorioAtivo==="semanal"?"":`<div class="fin-summary" style="margin:14px 16px 0;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
-    <div><b class="money-in">${money(receita)}</b><span>Receita do período</span></div>
-    <div><b class="money-out">${money(custos)}</b><span>Custos do período</span></div>
-    <div><b class="${lucro>=0?"money-in":"money-out"}">${money(lucro)}</b><span>${lucro>=0?"Lucro líquido":"Prejuízo"} (${margem.toFixed(1).replace(".",",")}%)</span></div>
-    <div><b>${pct(maoObra)}</b><span>Mão de obra / receita (${money(maoObra)})</span></div>
-    <div><b>${pct(custoOverhead)}</b><span>Overhead / receita (${money(custoOverhead)})</span></div>
-    <div><b class="money-in">${money(aReceber)}</b><span>A receber em aberto</span></div>
-    <div><b class="money-out">${money(aPagar)}</b><span>A pagar em aberto</span></div>
-    <div><b class="${saldoContas>=0?"money-in":"money-out"}">${money(saldoContas)}</b><span>Saldo em contas</span></div>
-  </div>`}
-  <div class="tabs" style="margin:16px 16px 0">
-    ${[["semanal","📅 Relatório semanal"],["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"],["receberpagar","💵 A receber / a pagar"],["todasobras","🗂️ Todas as obras"],["carros","🚐 Gasto por carro"],["material","🧱 Material por obra"],["categorias","🧾 Onde foi o dinheiro"],["comparar","⚖️ Comparar meses"],["fluxo","🌊 Fluxo 30 dias"],["vermelho","🔴 Obras no vermelho"],["transferencias","⇄ Transferências"]]
-      .map(([v,r])=>`<button class="tab ${relatorioAtivo===v?"active":""}" type="button" onclick="relatorioAtivo='${v}';renderRelatorios()">${r}</button>`).join("")}
-    <button class="tab" type="button" onclick="${relatorioAtivo==="semanal"?"exportarRelatorioSemanalExcel()":"exportarRelatorioExcel()"}">⬇️ Exportar Excel</button>
-    <button class="tab" type="button" onclick="exportarPlanilhaLancamentos()">📋 Exportar igual planilha Lançamentos</button>
-  </div>
-  ${relatorioAtivo==="semanal"?htmlRelatorioSemanal():""}
-  ${relatorioAtivo==="categorias"?(()=>{
+  const varPct=(a,b)=>b!==0?((a-b)/Math.abs(b)*100).toFixed(1).replace(".",",")+"%":"—";
+  const obrasOrdenadas=[...data.obras].sort((a,b)=>
+    (isOverhead(a)-isOverhead(b))||
+    ((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9))||
+    a.nome.localeCompare(b.nome));
+
+  /* ----- Por obra (competência da obra) ----- */
+  const htmlPorObra=()=>{
+    const linha=(rotulo,vals,negrito,fixo)=>`<div ${fixo?'class="rel-cabecalho-fixo"':""} style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line);${negrito?"font-weight:800":""}">
+      <span>${rotulo}</span><span>${vals[0]}</span><span>${vals[1]}</span><span>${vals[2]}</span></div>`;
+    const cabecalho=linha("<strong>Obra / Tipo / Categoria / Lançamento</strong>",
+      ["<strong>Valores (entrada e saída)</strong>","<strong>Recebido / pago</strong>","<strong>A receber / a pagar</strong>"],false,true);
+    // Só obras com lançamento dentro dos filtros: filtrar dezembro
+    // mostra só as obras de dezembro.
+    const obrasVisiveis=obrasOrdenadas
+      .map(o=>({o,ls:lancs.filter(l=>l.obra_id===o.id)}))
+      .filter(x=>x.ls.length);
+    return `<div class="relatorio" style="margin:14px 16px 16px">
+    <p style="font-size:15px"><strong>🗂️ Por obra</strong>
+    <span class="hint">(só obras com lançamento nos filtros acima · clique no + para abrir tipo → categoria → lançamentos · Overhead por último)</span></p>
+    <p><button class="btn" type="button" onclick="exportarObrasSelecionadas()">⬇️ Exportar ${obrasFiltroRel.size?"obras selecionadas":"obras do filtro"}</button>
+    <span class="hint">${obrasVisiveis.length} obra(s) · ${lancs.length} lançamento(s)</span></p>
+    ${cabecalho}
+    <div class="rel-rolagem">
+    ${obrasVisiveis.length?obrasVisiveis.map(({o,ls})=>{
+      const soma=(fn)=>ls.filter(fn).reduce((t,l)=>t+Number(l.valor||0),0);
+      const baixado=(fn)=>ls.filter(fn).reduce((t,l)=>t+Number(l.valor_baixado||0),0);
+      const abertoSoma=(fn)=>ls.filter(fn).reduce((t,l)=>t+valorAberto(l),0);
+      const ent=l=>l.tipo==="entrada", sai=l=>l.tipo==="saida";
+      const recObra=soma(ent), custoObra=soma(sai);
+      const aberta=obrasAbertasRel.has(o.id);
+      let html=linha(
+        `<button class="btn small" type="button" onclick="alternarObraRel('${o.id}')">${aberta?"−":"+"}</button>
+         <a href="#" onclick="openObraReport('${o.id}');return false"><strong>${esc(nomeObra(o))}</strong></a>
+         <span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>
+         <small style="display:block">início ${o.data_inicio?fmt(o.data_inicio):"—"}${isOverhead(o)?"":" · valor da obra "+money(o.valor||0)+" · lucro no filtro "+money(recObra-custoObra)+(recObra>0?" ("+((recObra-custoObra)/recObra*100).toFixed(1).replace(".",",")+"%)":"")}</small>`,
+        [`⬆️ ${money(recObra)} · ⬇️ ${money(custoObra)}`,
+         `⬆️ ${money(baixado(ent))} · ⬇️ ${money(baixado(sai))}`,
+         `⬆️ ${money(abertoSoma(ent))} · ⬇️ ${money(abertoSoma(sai))}`],true);
+      if(aberta){
+        for(const tipo of ["entrada","saida"]){
+          const doTipo=ls.filter(l=>l.tipo===tipo);
+          if(!doTipo.length) continue;
+          html+=linha(`&nbsp;&nbsp;&nbsp;${tipo==="entrada"?"⬆️ Entrada":"⬇️ Saída"}`,
+            [money(soma(l=>l.tipo===tipo)),money(baixado(l=>l.tipo===tipo)),money(abertoSoma(l=>l.tipo===tipo))],true);
+          const cats=[...new Set(doTipo.map(l=>l.categoria))].sort();
+          for(const cat of cats){
+            const daCat=doTipo.filter(l=>l.categoria===cat)
+              .sort(ordemCronologicaAsc("data"));
+            const chaveCat="obra:"+o.id+":"+tipo+":"+cat;
+            const catAberta=relAbertos.has(chaveCat);
+            html+=linha(`&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<button class="btn small" type="button"
+              onclick="alternarAbertoRel(this.dataset.k)" data-k="${esc(chaveCat)}">${catAberta?"−":"+"}</button> ${esc(cat)} <span class="hint">(${daCat.length})</span>`,
+              [money(daCat.reduce((t,l)=>t+Number(l.valor||0),0)),
+               money(daCat.reduce((t,l)=>t+Number(l.valor_baixado||0),0)),
+               money(daCat.reduce((t,l)=>t+valorAberto(l),0))],false);
+            if(catAberta) for(const l of daCat){
+              html+=linha(`&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;${fmt(l.data)} · ${esc(l.descricao||l.categoria)}${nomePessoaLancamento(l)?" · "+esc(nomePessoaLancamento(l)):""}${infoBaixaHtml(l)}`,
+                [money(l.valor),money(l.valor_baixado||0),money(valorAberto(l))],false);
+            }
+          }
+        }
+      }
+      html+=linha(`<strong>${esc(nomeObra(o))} Total</strong>`,
+        [`⬆️ ${money(recObra)} · ⬇️ ${money(custoObra)}`,
+         `⬆️ ${money(baixado(ent))} · ⬇️ ${money(baixado(sai))}`,
+         `⬆️ ${money(abertoSoma(ent))} · ⬇️ ${money(abertoSoma(sai))}`],true);
+      return html;
+    }).join(""):'<p class="hint">Nenhuma obra com lançamento nesses filtros. Ajuste o período ou limpe os filtros.</p>'}
+    </div></div>`;
+  };
+
+  /* ----- Pago e recebido por mês (caixa, pelas baixas) ----- */
+  const htmlCaixa=()=>{
+    const porMes=new Map();
+    for(const b of (data.baixas||[])){
+      const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
+      if(!l||ehTransferencia(l)) continue;
+      // Filtros de pertencimento valem; o período é pelo mês da baixa.
+      if(!passaFiltroRel(l,{ignorarPeriodo:true})) continue;
+      const mes=String(b.data_baixa||"").slice(0,7);
+      if(relFiltro.dataIni||relFiltro.dataFim){
+        if(relFiltro.dataIni&&b.data_baixa<relFiltro.dataIni) continue;
+        if(relFiltro.dataFim&&b.data_baixa>relFiltro.dataFim) continue;
+      }else{
+        const {ini,fim}=periodoCompRel();
+        if(ini&&mes<ini) continue;
+        if(fim&&mes>fim) continue;
+      }
+      if(!porMes.has(mes)) porMes.set(mes,{mes,recebido:0,pago:0,eventos:[]});
+      const g=porMes.get(mes);
+      if(l.tipo==="entrada") g.recebido+=Number(b.valor||0); else g.pago+=Number(b.valor||0);
+      g.eventos.push({b,l});
+    }
+    const meses=[...porMes.values()].sort((a,b)=>a.mes.localeCompare(b.mes));
+    const totRec=meses.reduce((t,m)=>t+m.recebido,0);
+    const totPago=meses.reduce((t,m)=>t+m.pago,0);
+    return `<div class="relatorio" style="margin:14px 16px 16px">
+    <p style="font-size:15px"><strong>💵 Pago e recebido por mês (caixa)</strong>
+    <span class="hint">(pela data da baixa, não pela competência · clique no + para ver cada baixa com conta e data)</span></p>
+    ${graficoReceitaCusto(meses.map(m=>({rotulo:m.mes,receita:m.recebido,custo:m.pago,lucro:m.recebido-m.pago})))}
+    ${meses.length?meses.map(m=>{
+      const chave="caixa:"+m.mes, aberta=relAbertos.has(chave);
+      return `<div style="border-top:1px solid var(--line);padding:8px 0">
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+        <button class="btn small" type="button" onclick="alternarAbertoRel('${chave}')">${aberta?"−":"+"}</button>
+        <strong style="min-width:90px">${esc(m.mes)}</strong>
+        <span>recebido <strong class="money-in">${money(m.recebido)}</strong></span>
+        <span>pago <strong class="money-out">${money(m.pago)}</strong></span>
+        <span>saldo do mês <strong class="${m.recebido-m.pago>=0?"money-in":"money-out"}">${money(m.recebido-m.pago)}</strong></span>
+        <span class="hint">${m.eventos.length} baixa(s)</span></div>
+      ${aberta?m.eventos.sort((a,b)=>String(a.b.data_baixa).localeCompare(String(b.b.data_baixa)))
+        .map(({b,l})=>{
+          const c=(data.contas_bancarias||[]).find(x=>x.id===b.conta_id);
+          return linhaLancRel(l,` · ✔ Baixado na conta ${esc(c?c.nome:"—")} na data ${fmt(b.data_baixa)} (${money(b.valor)})`);
+        }).join(""):""}
+      </div>`;}).join("")
+      :'<p class="hint">Nenhuma baixa nesses filtros.</p>'}
+    <p style="font-weight:800;border-top:2px solid var(--line);padding-top:10px">
+      Total — recebido <span class="money-in">${money(totRec)}</span> ·
+      pago <span class="money-out">${money(totPago)}</span> ·
+      saldo <span class="${totRec-totPago>=0?"money-in":"money-out"}">${money(totRec-totPago)}</span></p>
+    </div>`;
+  };
+
+  /* ----- Competência por mês (fato gerador) ----- */
+  const htmlCompetencia=()=>{
+    const meses=agruparPorPeriodo(lancs,"mes");
+    return `<div class="relatorio" style="margin:14px 16px 16px">
+    <p style="font-size:15px"><strong>📈 Competência por mês</strong>
+    <span class="hint">(receita e custo no mês do fato: material comprado em dezembro entra em dezembro; receita da obra, no mês de início)</span></p>
+    ${graficoReceitaCusto(meses.map(m=>({rotulo:m.chave,receita:m.receita,custo:m.custo,lucro:m.lucro})))}
+    ${meses.length?meses.map(m=>{
+      const chave="comp:"+m.chave, aberta=relAbertos.has(chave);
+      return `<div style="border-top:1px solid var(--line);padding:8px 0">
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+        <button class="btn small" type="button" onclick="alternarAbertoRel('${chave}')">${aberta?"−":"+"}</button>
+        <strong style="min-width:90px">${esc(m.chave)}</strong>
+        <span>receita <strong class="money-in">${money(m.receita)}</strong></span>
+        <span>custo <strong class="money-out">${money(m.custo)}</strong></span>
+        <span>lucro <strong class="${m.lucro>=0?"money-in":"money-out"}">${money(m.lucro)}</strong>${m.margem==null?"":" ("+m.margem.toFixed(1).replace(".",",")+"%)"}</span></div>
+      ${aberta?[...m.lancs].sort(ordemCronologicaAsc("data")).map(l=>linhaLancRel(l)).join(""):""}
+      </div>`;}).join("")
+      :'<p class="hint">Sem lançamentos nesses filtros.</p>'}
+    </div>`;
+  };
+
+  /* ----- Comparativo mês a mês / ano a ano + gráficos ----- */
+  const htmlComparativo=()=>{
+    const base=lancsFiltradosRel({ignorarPeriodo:true});
+    const grupos=agruparPorPeriodo(base,relComparativoModo);
+    const ultimos=relComparativoModo==="mes"?grupos.slice(-12):grupos;
     const porCat=new Map();
     for(const l of lancs.filter(x=>x.tipo==="saida"))
       porCat.set(l.categoria,(porCat.get(l.categoria)||0)+Number(l.valor||0));
-    const lista=[...porCat.entries()].sort((a,b)=>b[1]-a[1]);
-    const total=lista.reduce((t,x)=>t+x[1],0);
+    const cats=[...porCat.entries()].sort((a,b)=>b[1]-a[1]);
+    const totCat=cats.reduce((t,x)=>t+x[1],0);
     return `<div class="relatorio" style="margin:14px 16px 16px">
-    <p style="font-size:15px"><strong>🧾 Onde foi o dinheiro</strong> <span class="hint">(saídas do período por categoria)</span></p>
-    ${lista.length?lista.map(([c,v])=>barraGrafico(`${c} (${total>0?(v/total*100).toFixed(1).replace(".",","):"0"}%)`,v,lista[0][1],"money-out")).join("")
-      :'<p class="hint">Sem saídas no período.</p>'}</div>`;})():""}
-  ${relatorioAtivo==="comparar"?(()=>{
-    const porComp=new Map();
-    for(const l of (data.lancamentos||[]).filter(semTransferencia)){
-      const comp=l.competencia||String(l.data||"").slice(0,7);
-      if(!porComp.has(comp)) porComp.set(comp,{receita:0,custo:0});
-      porComp.get(comp)[l.tipo==="entrada"?"receita":"custo"]+=Number(l.valor||0);
+    <p style="font-size:15px"><strong>⚖️ Comparativo por ${relComparativoModo==="mes"?"mês":"ano"}</strong>
+    <span class="hint">(todos os ${relComparativoModo==="mes"?"meses":"anos"} com lançamento, respeitando os demais filtros; variação contra o período anterior)</span></p>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">
+      <button class="tab ${relComparativoModo==="mes"?"active":""}" type="button"
+        onclick="relComparativoModo='mes';renderRelatorios()">Por mês</button>
+      <button class="tab ${relComparativoModo==="ano"?"active":""}" type="button"
+        onclick="relComparativoModo='ano';renderRelatorios()">Por ano</button>
+    </div>
+    ${graficoReceitaCusto(ultimos.map(g=>({rotulo:g.chave,receita:g.receita,custo:g.custo,lucro:g.lucro})))}
+    <div style="display:grid;grid-template-columns:110px 1fr 1fr 1fr 90px;gap:10px;padding:7px 0;font-weight:800">
+      <span>${relComparativoModo==="mes"?"Mês":"Ano"}</span><span>Receita</span><span>Custo</span><span>Lucro</span><span>Margem</span></div>
+    ${ultimos.length?ultimos.map((g,i)=>{
+      const ant=i>0?ultimos[i-1]:null;
+      return `<div style="display:grid;grid-template-columns:110px 1fr 1fr 1fr 90px;gap:10px;padding:7px 0;border-top:1px solid var(--line)">
+      <strong>${esc(g.chave)}</strong>
+      <span class="money-in">${money(g.receita)}${ant?` <small>(${varPct(g.receita,ant.receita)})</small>`:""}</span>
+      <span class="money-out">${money(g.custo)}${ant?` <small>(${varPct(g.custo,ant.custo)})</small>`:""}</span>
+      <span class="${g.lucro>=0?"money-in":"money-out"}">${money(g.lucro)}${ant?` <small>(${varPct(g.lucro,ant.lucro)})</small>`:""}</span>
+      <span>${g.margem==null?"—":g.margem.toFixed(1).replace(".",",")+"%"}</span></div>`;
+    }).join(""):'<p class="hint">Sem dados.</p>'}
+    <p style="font-size:15px;margin-top:18px"><strong>🧾 Custo por categoria no período filtrado</strong>
+    <span class="hint">(mão de obra ${pct(maoObra)} da receita · Overhead ${pct(custoOverhead)} da receita)</span></p>
+    ${cats.length?cats.map(([c,v])=>barraGrafico(
+      c+" ("+(totCat>0?(v/totCat*100).toFixed(1).replace(".",","):"0")+"%)",
+      v,cats[0][1],"money-out")).join("")
+      :'<p class="hint">Sem saídas no período.</p>'}
+    </div>`;
+  };
+
+  /* ----- Agrupado: pessoa / carro / categoria / obra ----- */
+  const htmlAgrupado=()=>{
+    const chaveDe=l=>{
+      if(relAgrupadoPor==="carros") return nomeCarro(l.carro)||"Sem carro";
+      if(relAgrupadoPor==="categorias") return l.categoria||"Sem categoria";
+      if(relAgrupadoPor==="obras") return nomeObra(obra(l.obra_id));
+      return nomePessoaRel(l);
+    };
+    const mapa=new Map();
+    for(const l of lancs){
+      const chave=chaveDe(l);
+      if(!mapa.has(chave)) mapa.set(chave,[]);
+      mapa.get(chave).push(l);
     }
-    const compsOrd=[...porComp.entries()].sort((a,b)=>a[0].localeCompare(b[0])).slice(-6);
-    const varPct=(a,b)=>b>0?((a-b)/b*100).toFixed(1).replace(".",",")+"%":"—";
+    const grupos=[...mapa.entries()].map(([nome,ls])=>({nome,ls,
+      entradas:ls.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0),
+      saidas:ls.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0)}))
+      .sort((a,b)=>(b.entradas+b.saidas)-(a.entradas+a.saidas));
+    const maximo=Math.max(0,...grupos.map(g=>g.entradas+g.saidas));
     return `<div class="relatorio" style="margin:14px 16px 16px">
-    <p style="font-size:15px"><strong>⚖️ Comparar meses</strong> <span class="hint">(últimas competências, variação contra o mês anterior)</span></p>
-    ${compsOrd.map(([comp,v],i)=>{
-      const ant=i>0?compsOrd[i-1][1]:null;
-      const lucroMes=v.receita-v.custo;
-      return `<div style="display:flex;gap:12px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
-      <strong style="min-width:90px">${esc(comp)}</strong>
-      <span>receita <strong class="money-in">${money(v.receita)}</strong>${ant?` (${varPct(v.receita,ant.receita)})`:""}</span>
-      <span>custo <strong class="money-out">${money(v.custo)}</strong>${ant?` (${varPct(v.custo,ant.custo)})`:""}</span>
-      <span>resultado <strong class="${lucroMes>=0?"money-in":"money-out"}">${money(lucroMes)}</strong></span></div>`;
-    }).join("")||'<p class="hint">Sem dados.</p>'}</div>`;})():""}
-  ${relatorioAtivo==="fluxo"?(()=>{
+    <p style="font-size:15px"><strong>🧩 Agrupado</strong>
+    <span class="hint">(custo por pessoa, gasto por carro, onde foi o dinheiro e lucro por obra moram aqui — troque o agrupamento)</span></p>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">
+      ${[["pessoas","👷 Pessoas / subcontratados"],["carros","🚐 Carros"],
+         ["categorias","🧾 Categorias"],["obras","🏠 Obras"]]
+        .map(([v,r])=>`<button class="tab ${relAgrupadoPor===v?"active":""}" type="button"
+          onclick="relAgrupadoPor='${v}';renderRelatorios()">${r}</button>`).join("")}
+    </div>
+    ${grupos.length?grupos.map(g=>{
+      const chave="agr:"+relAgrupadoPor+":"+g.nome, aberta=relAbertos.has(chave);
+      const resultado=g.entradas-g.saidas;
+      return `<div style="border-top:1px solid var(--line);padding:8px 0">
+      ${barraGrafico(g.nome,g.entradas+g.saidas,maximo,resultado>=0?"money-in":"money-out")}
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+        <button class="btn small" type="button" onclick="alternarAbertoRel(this.dataset.k)" data-k="${esc(chave)}">${aberta?"−":"+"}</button>
+        <span>⬆️ ${money(g.entradas)} · ⬇️ ${money(g.saidas)} ·
+        resultado <strong class="${resultado>=0?"money-in":"money-out"}">${money(resultado)}</strong>
+        <span class="hint">(${g.ls.length} lançamento(s))</span></span></div>
+      ${aberta?[...g.ls].sort(ordemCronologicaAsc("data")).map(l=>linhaLancRel(l)).join(""):""}
+      </div>`;}).join("")
+      :'<p class="hint">Sem lançamentos nesses filtros.</p>'}
+    </div>`;
+  };
+
+  /* ----- A receber / a pagar (+ fluxo 30 dias + obras no vermelho) ----- */
+  const htmlReceberPagar=()=>{
+    const lista=[...abertos].sort(ordemVencimentoAsc);
     const hoje=new Date(); const semanas=[];
     for(let i=0;i<5;i++){
       const iniD=addDays(hoje,i*7),fimD=addDays(hoje,i*7+6);
@@ -3681,197 +4057,53 @@ function renderRelatorios(){
         pagar:dentro.filter(l=>l.tipo==="saida").reduce((t,l)=>t+valorAberto(l),0)});
     }
     const vencidos=abertos.filter(l=>String(l.data_vencimento||l.data)<iso(hoje));
+    const vermelho=obrasOrdenadas.filter(o=>!isOverhead(o))
+      .filter(o=>!obrasFiltroRel.size||obrasFiltroRel.has(o.id))
+      .map(o=>({o,fin:obraFinanceiro(o)}))
+      .filter(({fin})=>fin.entradas-fin.saidas<0||fin.totalReceber-fin.saidas<0)
+      .sort((a,b)=>(a.fin.entradas-a.fin.saidas)-(b.fin.entradas-b.fin.saidas));
     return `<div class="relatorio" style="margin:14px 16px 16px">
-    <p style="font-size:15px"><strong>🌊 Fluxo dos próximos 30 dias</strong> <span class="hint">(vencimentos em aberto por semana)</span></p>
+    <p style="font-size:15px"><strong>💵 A receber / a pagar em aberto</strong>
+    <span class="hint">(só valores em aberto nos filtros, mais vencido primeiro; ⭐ = prioridade do subcontratado)</span></p>
+    <div class="fin-summary" style="grid-template-columns:1fr 1fr">
+      <div><b class="money-in">${money(aReceber)}</b><span>Total a receber em aberto</span></div>
+      <div><b class="money-out">${money(aPagar)}</b><span>Total a pagar em aberto</span></div>
+    </div>
+    <div class="rel-rolagem">
+    ${lista.length?lista.map(l=>{
+      const prioridade=prioridadeSub(l)&&(prioridadeSub(l).integral||prioridadeSub(l).liberado>0.004);
+      return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
+      <div style="flex:1;min-width:240px"><strong>${prioridade?"⭐ PRIORIDADE · ":""}${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
+      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · ${esc(nomePessoaRel(l))} · vence ${fmt(l.data_vencimento||l.data)} · competência ${esc(competenciaLanc(l))}</small>${infoBaixaHtml(l)}${seloPrioridadeSub(l)}</div>
+      <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`;
+    }).join(""):'<p class="hint">Nada em aberto nesses filtros. 🎉</p>'}
+    </div>
+    <p style="font-size:15px;margin-top:18px"><strong>🌊 Fluxo dos próximos 30 dias</strong>
+    <span class="hint">(vencimentos em aberto por semana, dentro dos filtros)</span></p>
     ${vencidos.length?`<p class="hint">⚠️ Já vencidos e em aberto: a receber ${money(vencidos.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+valorAberto(l),0))} · a pagar ${money(vencidos.filter(l=>l.tipo==="saida").reduce((t,l)=>t+valorAberto(l),0))}</p>`:""}
     ${semanas.map(sm=>`<div style="display:flex;gap:12px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <strong style="min-width:170px">${fmt(iso(sm.ini))} → ${fmt(iso(sm.fim))}</strong>
       <span>a receber <strong class="money-in">${money(sm.receber)}</strong></span>
       <span>a pagar <strong class="money-out">${money(sm.pagar)}</strong></span>
       <span>saldo da semana <strong class="${sm.receber-sm.pagar>=0?"money-in":"money-out"}">${money(sm.receber-sm.pagar)}</strong></span></div>`).join("")}
-    </div>`;})():""}
-  ${relatorioAtivo==="vermelho"?(()=>{
-    const lista=data.obras.filter(o=>!isOverhead(o)).map(o=>({o,fin:obraFinanceiro(o)}))
-      .filter(({fin})=>fin.entradas-fin.saidas<0||fin.totalReceber-fin.saidas<0)
-      .sort((a,b)=>(a.fin.entradas-a.fin.saidas)-(b.fin.entradas-b.fin.saidas));
-    return `<div class="relatorio" style="margin:14px 16px 16px">
-    <p style="font-size:15px"><strong>🔴 Obras no vermelho</strong> <span class="hint">(saídas maiores que as entradas)</span></p>
-    ${lista.length?lista.map(({o,fin})=>`<div style="display:flex;gap:12px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
+    <p style="font-size:15px;margin-top:18px"><strong>🔴 Obras no vermelho</strong>
+    <span class="hint">(saídas maiores que as entradas, histórico completo da obra)</span></p>
+    ${vermelho.length?vermelho.map(({o,fin})=>`<div style="display:flex;gap:12px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <div style="flex:1;min-width:220px"><strong>${esc(o.nome)}</strong> <span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>
       <small style="display:block">entradas ${money(fin.entradas)} · saídas ${money(fin.saidas)} · falta receber ${money(fin.faltaReceber)}</small></div>
       <strong class="money-out">${money(fin.entradas-fin.saidas)}</strong>
       <button class="btn small" type="button" onclick="openObraReport('${o.id}')">Ver lançamentos</button></div>`).join("")
-      :'<p class="hint">Nenhuma obra no vermelho. 🎉</p>'}</div>`;})():""}
-  ${relatorioAtivo==="transferencias"?(()=>{
-    const lista=(data.lancamentos||[]).filter(ehTransferencia)
-      .sort(ordemCronologicaAsc("data"));
-    const ent=lista.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
-    const sai=lista.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
-    return `<div class="relatorio" style="margin:14px 16px 16px">
-    <p style="font-size:15px"><strong>⇄ Transferências</strong>
-    <span class="hint">(dinheiro que só mudou de conta: não é receita, não é custo e não entra no Overhead)</span></p>
-    <p>⬆️ Entradas de transferência ${money(ent)} · ⬇️ Saídas de transferência ${money(sai)} · ${lista.length} registro(s)</p>
-    ${lista.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
-      <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-      <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small>${infoBaixaHtml(l)}</div>
-      <strong>${money(l.valor)}</strong>
-      ${botaoVerArquivo(l)}
-      <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button></div>`).join("")
-      ||'<p class="hint">Nenhuma transferência lançada.</p>'}
-    ${(data.transferencias_contas||[]).length?`<p style="font-size:15px;margin-top:16px"><strong>⇄ Transferências entre contas (Cash Flow)</strong></p>
-    ${(data.transferencias_contas||[]).map(t=>{
-      const o=(data.contas_bancarias||[]).find(x=>x.id===t.conta_origem_id);
-      const d=(data.contas_bancarias||[]).find(x=>x.id===t.conta_destino_id);
-      return `<div style="padding:8px 0;border-top:1px solid var(--line)"><strong>${money(t.valor)}</strong> de ${esc(o?o.nome:"—")} para ${esc(d?d.nome:"—")} em ${fmt(t.data)}${t.descricao?" — "+esc(t.descricao):""}</div>`;
-    }).join("")}`:""}
-    </div>`;})():""}
-  ${relatorioAtivo==="competencia"?`<div class="relatorio" style="margin:14px 16px 0">
-    <p style="font-size:15px"><strong>📈 Receita × custo por competência</strong></p>
-    ${comps.length?comps.map(([comp,v])=>
-      barraGrafico(comp+" receita",v.receita,maxComp,"money-in")+
-      barraGrafico(comp+" custo",v.custo,maxComp,"money-out")).join("")
-      :'<p class="hint">Sem lançamentos no período.</p>'}
-  </div>`:""}
-  ${relatorioAtivo==="obras"?`<div class="relatorio" style="margin:14px 16px 0">
-    <p style="font-size:15px"><strong>🏠 Lucro por obra</strong> <span class="hint">(mais lucrativas primeiro; prejuízo no fim)</span></p>
-    ${porObra.length?porObra.map(x=>
-      barraGrafico(nomeObra(x.o),x.lucro,maxObra,x.lucro>=0?"money-in":"money-out")+
-      `<p class="hint" style="margin:0 0 6px 160px">receita ${money(x.receita)} · custo ${money(x.custo)} · margem ${x.margem==null?"—":x.margem.toFixed(1).replace(".",",")+"%"}</p>`
-    ).join(""):'<p class="hint">Sem lançamentos em obras no período.</p>'}
-  </div>`:""}
-  ${relatorioAtivo==="pessoas"?`<div class="relatorio" style="margin:14px 16px 0">
-    <p style="font-size:15px"><strong>👷 Custo por pessoa / subcontratado</strong></p>
-    ${pessoasCusto.length?pessoasCusto.map(([nome,v])=>
-      barraGrafico(nome,v,Math.max(...pessoasCusto.map(x=>x[1])),"money-out")).join("")
-      :'<p class="hint">Sem custo de mão de obra lançado no período.</p>'}
-  </div>`:""}
-  ${relatorioAtivo==="vencimentos"?`<div class="relatorio" style="margin:14px 16px 16px">
-    <p style="font-size:15px"><strong>⏳ A receber e próximos vencimentos a pagar</strong>
-    <span class="hint">(só valores em aberto, incluindo parciais; mais vencido primeiro; subcontratado cuja obra já foi recebida aparece com selo de prioridade)</span></p>
-    ${vencimentos.length?vencimentos.map(l=>{
-      const prioridade=prioridadeSub(l)&&(prioridadeSub(l).integral||prioridadeSub(l).liberado>0.004);
-      return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
-      <div style="flex:1;min-width:240px"><strong>${prioridade?"⭐ PRIORIDADE · ":""}${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · vence ${fmt(l.data_vencimento||l.data)}${l.competencia?" · competência "+esc(l.competencia):""}</small>${infoBaixaHtml(l)}${seloPrioridadeSub(l)}</div>
-      <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`;
-    }).join(""):'<p class="hint">Nada em aberto. 🎉</p>'}
-  </div>`:""}
-  ${relatorioAtivo==="receberpagar"?(()=>{
-    const hoje=new Date();
-    let ini,fim;
-    if(filtroAberto.tipo==="ontem"){
-      ini=fim=iso(addDays(hoje,-1));
-    }else if(filtroAberto.tipo==="hoje"){
-      ini=fim=iso(hoje);
-    }else if(filtroAberto.tipo==="amanha"){
-      ini=fim=iso(addDays(hoje,1));
-    }else if(filtroAberto.tipo==="semana"){
-      const seg=startOfWeek(hoje); ini=iso(seg); fim=iso(addDays(seg,6));
-    }else if(filtroAberto.tipo==="semanapassada"){
-      const seg=addDays(startOfWeek(hoje),-7); ini=iso(seg); fim=iso(addDays(seg,6));
-    }else if(filtroAberto.tipo==="periodo"&&filtroAberto.inicio&&filtroAberto.fim){
-      ini=filtroAberto.inicio; fim=filtroAberto.fim;
-    }else{
-      ini=iso(new Date(hoje.getFullYear(),hoje.getMonth(),1));
-      fim=iso(new Date(hoje.getFullYear(),hoje.getMonth()+1,0));
-    }
-    const nomeDe=l=>l.pessoa_id?(pessoa(l.pessoa_id)?.nome||"—"):
-      l.subcontratado_id?(subcontratado(l.subcontratado_id)?.nome||"—"):"—";
-    const abertosPeriodo=abertos.filter(l=>{
-      const venc=l.data_vencimento||l.data;
-      return venc>=ini&&venc<=fim;
-    });
-    const pessoasDisp=[...new Set(abertosPeriodo.map(nomeDe))].sort();
-    const catsDisp=[...new Set(abertosPeriodo.map(l=>l.categoria))].sort();
-    const filtrados=abertosPeriodo.filter(l=>
-      (!filtroAberto.tipos.size||filtroAberto.tipos.has(l.tipo))&&
-      (!filtroAberto.pessoas.size||filtroAberto.pessoas.has(nomeDe(l)))&&
-      (!filtroAberto.categorias.size||filtroAberto.categorias.has(l.categoria)))
-      .sort(ordemVencimentoAsc);
-    const totReceber=filtrados.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+valorAberto(l),0);
-    const totPagar=filtrados.filter(l=>l.tipo==="saida").reduce((t,l)=>t+valorAberto(l),0);
-    const checks=(lista,conjunto,fn)=>lista.map(nome=>
-      `<label class="check" style="display:inline-flex;margin:0 12px 6px 0">
-        <input type="checkbox" ${conjunto.has(nome)?"checked":""} onchange="${fn}('${esc(nome).replace(/'/g,"\\'")}',this.checked)"> ${esc(nome)}</label>`).join("");
-    return `<div class="relatorio" style="margin:14px 16px 16px">
-    <div class="rel-cabecalho-fixo">
-    <p style="font-size:15px;margin:0"><strong>💵 A receber / a pagar em aberto</strong>
-    <span class="hint">(vencimento de ${fmt(ini)} até ${fmt(fim)} · só valores em aberto)</span></p>
-    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
-      <div class="field" style="margin:0"><label>Período</label>
-        <select onchange="filtroAberto.tipo=this.value;renderRelatorios()">
-          ${[["ontem","Ontem"],["hoje","Hoje"],["amanha","Amanhã"],["semana","Esta semana"],["semanapassada","Semana passada"],["mes","Este mês"],["periodo","Período escolhido"]]
-            .map(([v,r])=>`<option value="${v}" ${filtroAberto.tipo===v?"selected":""}>${r}</option>`).join("")}
-        </select></div>
-      ${filtroAberto.tipo==="periodo"?`
-      <div class="field" style="margin:0"><label>De</label>
-        <input type="date" value="${filtroAberto.inicio}" onchange="filtroAberto.inicio=this.value;renderRelatorios()"></div>
-      <div class="field" style="margin:0"><label>Até</label>
-        <input type="date" value="${filtroAberto.fim}" onchange="filtroAberto.fim=this.value;renderRelatorios()"></div>`:""}
-    </div>
-    <p><strong>Tipo</strong> <span class="hint">(marque um ou os dois; nenhum marcado = entrada e saída)</span><br>
-      ${[["entrada","⬆️ Entrada (a receber)"],["saida","⬇️ Saída (a pagar)"]].map(([v,r])=>
-        `<label class="check" style="display:inline-flex;margin:0 12px 6px 0">
-          <input type="checkbox" ${filtroAberto.tipos.has(v)?"checked":""} onchange="alternarFiltroTipo('${v}',this.checked)"> ${r}</label>`).join("")}</p>
-    <p><strong>Pessoas</strong> <span class="hint">(marque uma ou mais; nenhuma marcada = todas)</span><br>
-      ${checks(pessoasDisp,filtroAberto.pessoas,"alternarFiltroPessoa")||'<span class="hint">—</span>'}</p>
-    <p><strong>Categorias</strong> <span class="hint">(marque uma ou mais; nenhuma marcada = todas)</span><br>
-      ${checks(catsDisp,filtroAberto.categorias,"alternarFiltroCategoria")||'<span class="hint">—</span>'}</p>
-    <div class="fin-summary" style="grid-template-columns:1fr 1fr">
-      <div><b class="money-in">${money(totReceber)}</b><span>Total a receber em aberto</span></div>
-      <div><b class="money-out">${money(totPagar)}</b><span>Total a pagar em aberto</span></div>
-    </div>
-    </div>
-    <div class="rel-rolagem">
-    ${filtrados.length?filtrados.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
-      <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · ${esc(nomeDe(l))} · vence ${fmt(l.data_vencimento||l.data)}</small>${infoBaixaHtml(l)}${seloPrioridadeSub(l)}</div>
-      <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`).join("")
-      :'<p class="hint">Nada em aberto com esses filtros.</p>'}
-    </div>
-  </div>`;})():""}
-  ${relatorioAtivo==="carros"?(()=>{
-    const porCarro=new Map();
-    for(const l of lancs){
-      if(!l.carro) continue;
-      const nome=nomeCarro(l.carro);
-      if(!porCarro.has(nome)) porCarro.set(nome,[]);
-      porCarro.get(nome).push(l);
-    }
-    return `<div class="relatorio" style="margin:14px 16px 16px">
-    <p style="font-size:15px"><strong>🚐 Gasto por carro</strong>
-    <span class="hint">(período escolhido acima)</span></p>
-    ${porCarro.size?[...porCarro.entries()].sort((a,b)=>
-      b[1].reduce((t,l)=>t+Number(l.valor||0),0)-a[1].reduce((t,l)=>t+Number(l.valor||0),0))
-      .map(([carro,ls])=>{
-        const total=ls.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
-        const porCat=new Map();
-        for(const l of ls) porCat.set(l.categoria,(porCat.get(l.categoria)||0)+Number(l.valor||0));
-        return `<div style="border-top:1px solid var(--line);padding:10px 0">
-          <p style="margin:0"><button type="button" class="linklike" style="font-size:15px"
-            onclick="alternarCarro('${esc(carro).replace(/'/g,"\\'")}')">${carrosAbertos.has(carro)?"−":"+"} 🚐 ${esc(carro)}</button>
-          · total <strong>${money(total)}</strong>
-          <span class="hint">(${ls.length} lançamento(s) — clique para ver o relatório)</span></p>
-          <p class="hint" style="margin:4px 0 0">${[...porCat.entries()].sort((a,b)=>b[1]-a[1])
-            .map(([c,v])=>`${esc(c)}: ${money(v)}`).join(" · ")}</p>
-          ${carrosAbertos.has(carro)?`<div style="margin-top:8px">
-            ${[...ls].sort((a,b)=>String(a.data).localeCompare(String(b.data))).map(l=>`
-            <div style="display:flex;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)">
-              <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-              <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))}</small>${infoBaixaHtml(l)}</div>
-              <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong></div>`).join("")}
-            <div style="display:flex;gap:10px;padding:8px 0;border-top:2px solid var(--line)">
-              <strong style="flex:1">Total gasto com ${esc(carro)}</strong><strong>${money(total)}</strong></div>
-          </div>`:""}
-        </div>`;
-      }).join(""):'<p class="hint">Nenhum lançamento com carro neste período.</p>'}
-  </div>`;})():""}
-  ${relatorioAtivo==="material"?(()=>{
-    const linhas=data.obras.filter(o=>!isOverhead(o))
+      :'<p class="hint">Nenhuma obra no vermelho. 🎉</p>'}
+    </div>`;
+  };
+
+  /* ----- Material por obra ----- */
+  const htmlMaterial=()=>{
+    const linhas=obrasOrdenadas.filter(o=>!isOverhead(o))
+      .filter(o=>!obrasFiltroRel.size||obrasFiltroRel.has(o.id))
+      .filter(o=>!relFiltro.busca||semAcento(o.nome).includes(semAcento(relFiltro.busca)))
       .map(o=>({o,...materialObra(o)}))
-      .filter(x=>x.material>0.004)
-      .sort((a,b)=>((STATUS_ORDEM[a.o.status]??9)-(STATUS_ORDEM[b.o.status]??9))
-        ||a.o.nome.localeCompare(b.o.nome));
+      .filter(x=>x.material>0.004);
     const totMaterial=linhas.reduce((t,x)=>t+x.material,0);
     const totSaldo=linhas.reduce((t,x)=>t+x.saldo,0);
     return `<div class="relatorio" style="margin:14px 16px 16px">
@@ -3885,76 +4117,66 @@ function renderRelatorios(){
       <span>${money(x.material)}</span>
       <span>${(x.pctRecebido*100).toFixed(1).replace(".",",")}% (${money(x.fin.recebido)} de ${money(x.fin.totalReceber)})</span>
       <strong>${money(x.saldo)}</strong></div>`).join("")
-      :'<p class="hint">Nenhum lançamento de material em obras.</p>'}
+      :'<p class="hint">Nenhum lançamento de material nas obras do filtro.</p>'}
     <div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px;padding:7px 0;border-top:2px solid var(--line);font-weight:800">
       <span>Total</span><span>${money(totMaterial)}</span><span></span><span>${money(totSaldo)}</span></div>
-    </div>`;})():""}
-  ${relatorioAtivo==="todasobras"?(()=>{
-    const obrasOrdenadas=[...data.obras].sort((a,b)=>
-      (isOverhead(a)-isOverhead(b))||
-      ((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9))||
-      a.nome.localeCompare(b.nome));
-    const linha=(rotulo,vals,negrito,fixo)=>`<div ${fixo?'class="rel-cabecalho-fixo"':""} style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line);${negrito?"font-weight:800":""}">
-      <span>${rotulo}</span><span>${vals[0]}</span><span>${vals[1]}</span><span>${vals[2]}</span></div>`;
-    const cabecalho=linha("<strong>Obra / Tipo / Data do lançamento / Categoria</strong>",
-      ["<strong>Valores (entrada e saída)</strong>","<strong>Totais recebidos e pagos</strong>","<strong>Totais a receber e a pagar</strong>"],false,true);
-    const obrasVisiveis=obrasFiltroRel.size
-      ? obrasOrdenadas.filter(o=>obrasFiltroRel.has(o.id)) : obrasOrdenadas;
+    </div>`;
+  };
+
+  /* ----- Transferências (janela própria) ----- */
+  const htmlTransferencias=()=>{
+    const lista=lancsFiltradosRel({transferencias:true})
+      .filter(ehTransferencia).sort(ordemCronologicaAsc("data"));
+    const ent=lista.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
+    const sai=lista.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
     return `<div class="relatorio" style="margin:14px 16px 16px">
-    <p style="font-size:15px"><strong>🗂️ Todas as obras</strong>
-    <span class="hint">(em andamento, planejada, concluída, pausada, cancelada · clique no + para abrir)</span></p>
-    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
-      <div class="field" style="margin:0;min-width:260px"><label>Selecionar obras (uma ou várias)</label>
-        <select onchange="adicionarObraFiltroRel(this.value)">
-          <option value="">Escolha uma obra para adicionar ao filtro…</option>
-          ${obrasOrdenadas.filter(o=>!obrasFiltroRel.has(o.id))
-            .map(o=>`<option value="${o.id}">${esc(nomeObra(o))} (${esc(STATUS[o.status]||o.status)})</option>`).join("")}
-        </select></div>
-      ${obrasFiltroRel.size?`<button class="btn" type="button" title="Limpar filtro e mostrar todas as obras" onclick="limparFiltroObrasRel()">✕ Mostrar todas</button>`:""}
-      <button class="btn" type="button" onclick="exportarObrasSelecionadas()">⬇️ Exportar ${obrasFiltroRel.size?"obras selecionadas":"todas as obras"}</button>
-    </div>
-    ${obrasFiltroRel.size?`<p style="margin:0 0 10px">${[...obrasFiltroRel].map(id=>
-      `<span class="status" style="margin-right:6px">${esc(nomeObra(obra(id)))}
-       <button type="button" class="linklike" title="Tirar esta obra do filtro" onclick="removerObraFiltroRel('${id}')">✕</button></span>`).join("")}
-      <span class="hint">mostrando ${obrasVisiveis.length} de ${obrasOrdenadas.length} obra(s)</span></p>`:""}
-    ${cabecalho}
-    <div class="rel-rolagem">
-    ${obrasVisiveis.map(o=>{
-      const ls=lancs.filter(l=>l.obra_id===o.id)
-        .sort((a,b)=>a.tipo.localeCompare(b.tipo)||a.data.localeCompare(b.data));
-      const soma=(fn)=>ls.filter(fn).reduce((t,l)=>t+Number(l.valor||0),0);
-      const baixado=(fn)=>ls.filter(fn).reduce((t,l)=>t+Number(l.valor_baixado||0),0);
-      const abertoSoma=(fn)=>ls.filter(fn).reduce((t,l)=>t+valorAberto(l),0);
-      const ent=l=>l.tipo==="entrada", sai=l=>l.tipo==="saida";
-      const aberta=obrasAbertasRel.has(o.id);
-      let html=linha(
-        `<button class="btn small" type="button" onclick="alternarObraRel('${o.id}')">${aberta?"−":"+"}</button>
-         <a href="#" onclick="openObraReport('${o.id}');return false"><strong>${esc(nomeObra(o))}</strong></a>
-         <span class="status ${esc(o.status)}">${esc(STATUS[o.status]||o.status)}</span>`,
-        [`⬆️ ${money(soma(ent))} · ⬇️ ${money(soma(sai))}`,
-         `⬆️ ${money(baixado(ent))} · ⬇️ ${money(baixado(sai))}`,
-         `⬆️ ${money(abertoSoma(ent))} · ⬇️ ${money(abertoSoma(sai))}`],true);
-      if(aberta){
-        for(const tipo of ["entrada","saida"]){
-          const doTipo=ls.filter(l=>l.tipo===tipo);
-          if(!doTipo.length) continue;
-          html+=linha(`&nbsp;&nbsp;&nbsp;${tipo==="entrada"?"Entrada":"Saída"}`,
-            [money(soma(l=>l.tipo===tipo)),money(baixado(l=>l.tipo===tipo)),money(abertoSoma(l=>l.tipo===tipo))],false);
-          for(const l of doTipo){
-            html+=linha(`&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;${fmt(l.data)} · ${esc(l.categoria)}${l.descricao?" — "+esc(l.descricao):""}${infoBaixaHtml(l)}`,
-              [money(l.valor),money(l.valor_baixado||0),money(valorAberto(l))],false);
-          }
-        }
-        if(!ls.length) html+=linha("&nbsp;&nbsp;&nbsp;Sem lançamentos",["","",""],false);
-      }
-      html+=linha(`<strong>${esc(nomeObra(o))} Total</strong>`,
-        [`⬆️ ${money(soma(ent))} · ⬇️ ${money(soma(sai))}`,
-         `⬆️ ${money(baixado(ent))} · ⬇️ ${money(baixado(sai))}`,
-         `⬆️ ${money(abertoSoma(ent))} · ⬇️ ${money(abertoSoma(sai))}`],true);
-      return html;
-    }).join("")}
-    </div>
-  </div>`;})():""}`;
+    <p style="font-size:15px"><strong>⇄ Transferências</strong>
+    <span class="hint">(dinheiro que só mudou de conta: não é receita, não é custo e não entra no Overhead)</span></p>
+    <p>⬆️ Entradas de transferência ${money(ent)} · ⬇️ Saídas de transferência ${money(sai)} · ${lista.length} registro(s)</p>
+    ${lista.map(l=>linhaLancRel(l)).join("")
+      ||'<p class="hint">Nenhuma transferência nesses filtros.</p>'}
+    ${(data.transferencias_contas||[]).length?`<p style="font-size:15px;margin-top:16px"><strong>⇄ Transferências entre contas (Cash Flow)</strong></p>
+    ${[...(data.transferencias_contas||[])].sort(ordemCronologicaAsc("data")).map(t=>{
+      const o=(data.contas_bancarias||[]).find(x=>x.id===t.conta_origem_id);
+      const d=(data.contas_bancarias||[]).find(x=>x.id===t.conta_destino_id);
+      return `<div style="padding:8px 0;border-top:1px solid var(--line)"><strong>${money(t.valor)}</strong> de ${esc(o?o.nome:"—")} para ${esc(d?d.nome:"—")} em ${fmt(t.data)}${t.descricao?" — "+esc(t.descricao):""}</div>`;
+    }).join("")}`:""}
+    </div>`;
+  };
+
+  const abas=[["semanal","📅 Semanal"],["todasobras","🗂️ Por obra"],
+    ["caixa","💵 Pago/recebido por mês"],["competencia","📈 Competência por mês"],
+    ["comparativo","⚖️ Comparativo + gráficos"],["agrupado","🧩 Agrupado"],
+    ["receberpagar","💵 A receber / a pagar"],["material","🧱 Material por obra"],
+    ["transferencias","⇄ Transferências"]];
+  if(!abas.some(([v])=>v===relatorioAtivo)) relatorioAtivo="todasobras";
+  el.innerHTML=`
+  ${htmlFiltrosRel()}
+  <div class="fin-summary" style="margin:14px 16px 0;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+    <div><b class="money-in">${money(receita)}</b><span>Receita do período</span></div>
+    <div><b class="money-out">${money(custos)}</b><span>Custos do período</span></div>
+    <div><b class="${lucro>=0?"money-in":"money-out"}">${money(lucro)}</b><span>${lucro>=0?"Lucro líquido":"Prejuízo"} (${margem.toFixed(1).replace(".",",")}%)</span></div>
+    <div><b>${pct(maoObra)}</b><span>Mão de obra / receita (${money(maoObra)})</span></div>
+    <div><b>${pct(custoOverhead)}</b><span>Overhead / receita (${money(custoOverhead)})</span></div>
+    <div><b class="money-in">${money(aReceber)}</b><span>A receber em aberto</span></div>
+    <div><b class="money-out">${money(aPagar)}</b><span>A pagar em aberto</span></div>
+    <div><b class="${saldoContas>=0?"money-in":"money-out"}">${money(saldoContas)}</b><span>Saldo em contas</span></div>
+  </div>
+  <div class="tabs" style="margin:16px 16px 0">
+    ${abas.map(([v,r])=>`<button class="tab ${relatorioAtivo===v?"active":""}" type="button" onclick="relatorioAtivo='${v}';renderRelatorios()">${r}</button>`).join("")}
+    <button class="tab" type="button" onclick="${relatorioAtivo==="semanal"?"exportarRelatorioSemanalExcel()":"exportarRelatorioExcel()"}">⬇️ Exportar Excel</button>
+    <button class="tab" type="button" onclick="exportarPlanilhaLancamentos()">📋 Exportar igual planilha Lançamentos</button>
+  </div>
+  ${relatorioAtivo==="semanal"?htmlRelatorioSemanal():""}
+  ${relatorioAtivo==="todasobras"?htmlPorObra():""}
+  ${relatorioAtivo==="caixa"?htmlCaixa():""}
+  ${relatorioAtivo==="competencia"?htmlCompetencia():""}
+  ${relatorioAtivo==="comparativo"?htmlComparativo():""}
+  ${relatorioAtivo==="agrupado"?htmlAgrupado():""}
+  ${relatorioAtivo==="receberpagar"?htmlReceberPagar():""}
+  ${relatorioAtivo==="material"?htmlMaterial():""}
+  ${relatorioAtivo==="transferencias"?htmlTransferencias():""}`;
+  restaurarFocoBusca("relBusca",focoBusca);
 }
 
 function alternarFiltroTipo(tipo,marcado){
