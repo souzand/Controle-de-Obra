@@ -332,6 +332,7 @@
         <input type="search" id="movBusca" placeholder="Buscar nome, valor, descrição…">
         <button class="btn" type="button" onclick="openOcorrencias()">🗓️ Ocorrências do dia</button>
         <button class="btn" type="button" onclick="openUltimos()">🕘 Últimos lançamentos</button>
+        <button class="btn" type="button" onclick="conferirReceitasObras()">🧾 Conferir receitas das obras</button>
         <button class="btn primary" id="newMovBtn" type="button">+ Novo lançamento</button>
       </div>
       <div id="movimentacaoList"></div>
@@ -1821,7 +1822,7 @@ async function loadHistorico(){
   historico=h.error ? [] : (h.data||[]);
 }
 function canEdit(){ return myRole!=="leitor"; }
-async function persist(table, record){
+async function persist(table, record, opts={}){
   const anteriorAloc=table==="alocacoes"
     ? data.alocacoes.find(r=>r.id===record.id) : null;
   const bloqueioSync=table==="bloqueios" ? record : null;
@@ -1831,8 +1832,14 @@ async function persist(table, record){
   if(supabaseClient && currentUser){
     if(!canEdit()) throw new Error("Seu acesso é somente leitura (leitor). Peça ao dono para mudar seu papel para editor.");
     const payload={...record, owner_id:workspaceOwnerId||currentUser.id};
+    // arquivo_nome e NOT NULL no banco: campo de arquivo nulo nao vai no
+    // payload (omitido, o banco usa o padrao) — enviar null derruba o insert.
+    for(const k of ["arquivo_path","arquivo_nome","arquivo_tipo","arquivo_tamanho"])
+      if(payload[k]==null) delete payload[k];
     const exists=data[table].some(r=>r.id===record.id);
-    const query=exists
+    const query=opts.upsert
+      ? supabaseClient.from(table).upsert(payload,{onConflict:"id"}).select().single()
+      : exists
       ? supabaseClient.from(table).update(payload).eq("id",record.id).select().single()
       : supabaseClient.from(table).insert(payload).select().single();
     const {data:saved,error}=await query;
@@ -2544,51 +2551,178 @@ function materialObra(o){
   return {material,pctRecebido,saldo:material*(1-pctRecebido),fin};
 }
 const DESCRICAO_RECEITA_OBRA="Valor da obra (automático)";
-// Valor da obra vira lancamento de entrada (Receita do Trabalho) na
-// competencia do mes de inicio da obra. Nao duplica: se ja existe receita
-// lancada/importada, nao cria outra; o automatico e atualizado no valor.
-async function sincronizarReceitaObra(o){
-  if(!o||isOverhead(o)) return;
-  const valor=Number(o.valor||0);
-  if(valor<=0) return; // valor zero: nenhum lancamento ate inserir valor
-  const receitas=(data.lancamentos||[]).filter(l=>l.obra_id===o.id
-    &&l.tipo==="entrada"&&!ehTransferencia(l)
-    &&semAcento(l.categoria).trim()==="receita do trabalho");
-  const automatico=receitas.find(l=>l.descricao===DESCRICAO_RECEITA_OBRA);
-  // Recebimento parcial: a parte ja baixada nas entradas da obra
-  // aparece baixada no lancamento automatico; o resto fica em aberto.
-  const idsEntrada=new Set((data.lancamentos||[]).filter(l=>l.obra_id===o.id&&l.tipo==="entrada"&&!ehTransferencia(l)).map(l=>l.id));
-  const recebido=Math.min(valor,(data.baixas||[]).filter(b=>idsEntrada.has(b.lancamento_id))
-    .reduce((t,b)=>t+Number(b.valor||0),0));
-  const dataInicio=o.data_inicio||iso(new Date());
-  const competencia=String(dataInicio).slice(0,7);
-  if(automatico){
-    if(Math.abs(Number(automatico.valor||0)-valor)>0.004
-       ||Math.abs(Number(automatico.valor_baixado||0)-recebido)>0.004
-       ||automatico.competencia!==competencia||automatico.data!==dataInicio)
-      await persist("lancamentos",{...automatico,valor,valor_baixado:recebido,data:dataInicio,
-        data_vencimento:dataInicio,competencia});
-    return;
-  }
-  if(receitas.length) return; // ja tem receita (importada/manual): nao duplica
-  const rec={id:uid(),obra_id:o.id,tipo:"entrada",categoria:"Receita do Trabalho",
-    data:dataInicio,valor,valor_baixado:recebido,descricao:DESCRICAO_RECEITA_OBRA};
-  if(!(supabaseClient && currentUser && migrationPendingCash)){
-    rec.data_vencimento=dataInicio; rec.competencia=competencia; rec.manual=false;
-  }
-  if(!migrationPendingPacote){ rec.subcontratado_id=null; rec.pessoa_id=null; rec.valor_extra=false; }
-  await persist("lancamentos",rec);
+// ID deterministico do lancamento automatico: derivado do id da obra.
+// Rodar a conferencia 2x, em duas abas ou apos login nao duplica (upsert).
+function idReceitaObra(obraId){
+  const texto="receita-obra:"+String(obraId);
+  const hash=(seed)=>{ let h=seed; for(let i=0;i<texto.length;i++){
+    h=Math.imul(h^texto.charCodeAt(i),2654435761); h^=h>>>15; } return h>>>0; };
+  const hex=[hash(0x811c9dc5),hash(0x01000193),hash(0x85ebca6b),hash(0xc2b2ae35)]
+    .map(h=>h.toString(16).padStart(8,"0")).join("");
+  return hex.slice(0,8)+"-"+hex.slice(8,12)+"-5"+hex.slice(13,16)+"-"+
+    ((parseInt(hex[16],16)&0x3)|0x8).toString(16)+hex.slice(17,20)+"-"+hex.slice(20,32);
 }
-async function sincronizarReceitasObras(){
-  if(!currentUser) return;
-  let criadas=0;
-  for(const o of (data.obras||[])){
-    if(isOverhead(o)||Number(o.valor||0)<=0) continue;
-    const antes=(data.lancamentos||[]).length;
-    try{ await sincronizarReceitaObra(o); }catch(e){ console.error(e); }
-    if((data.lancamentos||[]).length>antes) criadas++;
+function ehReceitaObra(l){
+  return l.tipo==="entrada"&&!ehTransferencia(l)&&!l.valor_extra
+    &&semAcento(l.categoria).trim()==="receita do trabalho";
+}
+// Valor da obra (cadastro) e a verdade: toda obra fora do Overhead com
+// valor>0 tem entrada de Receita do Trabalho somando exatamente o valor
+// (automatico deterministico e/ou receita importada equivalente, sem
+// duplicar nem passar do valor), baixado = recebido real das baixas,
+// aberto = valor - recebido, competencia = mes de inicio da obra.
+// Entrada de outra categoria ou valor extra nao bloqueia nem conta aqui.
+// Retorna {acao,detalhe}; erro de gravacao sobe para quem chamou mostrar.
+async function sincronizarReceitaObra(o){
+  if(!o||isOverhead(o)) return {acao:"ok"};
+  const valor=Math.round(Number(o.valor||0)*100)/100;
+  const lancsObra=(data.lancamentos||[]).filter(l=>l.obra_id===o.id);
+  const receitas=lancsObra.filter(ehReceitaObra);
+  const idAuto=idReceitaObra(o.id);
+  const automaticos=receitas.filter(l=>l.id===idAuto||l.descricao===DESCRICAO_RECEITA_OBRA);
+  let automatico=automaticos.find(l=>l.id===idAuto)||automaticos[0]||null;
+  const baixasDe=id=>(data.baixas||[]).filter(b=>b.lancamento_id===id)
+    .reduce((t,b)=>t+Number(b.valor||0),0);
+  // Automatico duplicado (versoes antigas): some o que nao tem baixa;
+  // o que tem baixa entra na conta como receita existente, com aviso.
+  let aviso="";
+  for(const extra of automaticos){
+    if(extra===automatico) continue;
+    if(baixasDe(extra.id)<=0.004){ await removeRecord("lancamentos",extra.id); }
+    else aviso="há lançamento automático duplicado com baixa; confira na obra";
   }
-  if(criadas){ notice(`✔ ${criadas} lançamento(s) de entrada criados a partir do valor das obras que ainda não tinham.`,"ok"); render(); }
+  const importadas=receitas.filter(l=>l!==automatico&&data.lancamentos.includes(l));
+  let somaImportadas=importadas.reduce((t,l)=>t+Number(l.valor||0),0);
+  // Recebido real: baixas de todas as entradas da obra (menos
+  // transferencia e valor extra, que sao outra conta).
+  const idsEntrada=new Set(lancsObra.filter(l=>l.tipo==="entrada"
+    &&!ehTransferencia(l)&&!l.valor_extra).map(l=>l.id));
+  const recebidoTotal=(data.baixas||[]).filter(b=>idsEntrada.has(b.lancamento_id))
+    .reduce((t,b)=>t+Number(b.valor||0),0);
+  const baixadoImportadas=importadas.reduce((t,l)=>t+baixasDe(l.id),0);
+  const dataInicio=/^\d{4}-\d{2}-\d{2}$/.test(o.data_inicio||"")?o.data_inicio:iso(new Date());
+  const competencia=dataInicio.slice(0,7);
+  const semColunasCash=!!(supabaseClient&&currentUser&&migrationPendingCash);
+  const montarAuto=(base,valorAuto,baixadoAuto)=>{
+    const rec={...base,id:automatico?.id||idAuto,obra_id:o.id,tipo:"entrada",
+      categoria:"Receita do Trabalho",data:dataInicio,valor:valorAuto,
+      descricao:DESCRICAO_RECEITA_OBRA};
+    if(!semColunasCash){ rec.data_vencimento=dataInicio; rec.competencia=competencia;
+      rec.manual=false; rec.valor_baixado=baixadoAuto; }
+    if(!migrationPendingPacote){ rec.subcontratado_id=null; rec.pessoa_id=null; rec.valor_extra=false; }
+    return rec;
+  };
+  if(valor<=0){
+    if(!automatico) return {acao:"ok",detalhe:aviso};
+    const baixadoAuto=baixasDe(automatico.id);
+    if(baixadoAuto<=0.004){ await removeRecord("lancamentos",automatico.id);
+      return {acao:"removida",detalhe:"valor da obra zerado"}; }
+    // Nao apaga historico: mantem so o que ja foi recebido e avisa.
+    if(Math.abs(Number(automatico.valor||0)-baixadoAuto)>0.004)
+      await persist("lancamentos",montarAuto(automatico,baixadoAuto,baixadoAuto),{upsert:true});
+    return {acao:"aviso",detalhe:"valor da obra zerado, mas já houve recebimento de "+money(baixadoAuto)};
+  }
+  // Receita importada acima do valor da obra: o valor do cadastro manda.
+  // Reduz a maior receita importada ate fechar o valor (nunca abaixo do
+  // que ja foi baixado nela); se nem assim fechar, avisa sem inventar.
+  if(somaImportadas>valor+0.004){
+    let excesso=somaImportadas-valor;
+    const ordenadas=[...importadas].sort((a,b)=>Number(b.valor||0)-Number(a.valor||0));
+    for(const imp of ordenadas){
+      if(excesso<=0.004) break;
+      const piso=baixasDe(imp.id);
+      const corte=Math.min(excesso,Math.max(0,Number(imp.valor||0)-piso));
+      if(corte>0.004){
+        await persist("lancamentos",{...imp,valor:Number(imp.valor||0)-corte});
+        excesso-=corte;
+      }
+    }
+    somaImportadas=importadas.reduce((t,l)=>{
+      const atual=(data.lancamentos||[]).find(x=>x.id===l.id);
+      return t+Number(atual?.valor||0); },0);
+    if(excesso>0.004) aviso="receita lançada ("+money(somaImportadas)+") acima do valor da obra ("+money(valor)+") porque já foi recebida";
+  }
+  const alvoAuto=Math.max(0,Math.round((valor-somaImportadas)*100)/100);
+  const baixadoAuto=Math.max(0,Math.min(alvoAuto,recebidoTotal-baixadoImportadas));
+  if(alvoAuto<=0.004){
+    // Importada ja representa o valor inteiro: nao cria outro lancamento.
+    if(automatico&&baixasDe(automatico.id)<=0.004){
+      await removeRecord("lancamentos",automatico.id);
+      return {acao:"atualizada",detalhe:"receita já lançada cobre o valor; automático removido"+(aviso?"; "+aviso:"")};
+    }
+    return {acao:aviso?"aviso":"ok",detalhe:aviso};
+  }
+  if(!automatico){
+    await persist("lancamentos",montarAuto({},alvoAuto,baixadoAuto),{upsert:true});
+    return {acao:"criada",detalhe:money(alvoAuto)+(baixadoAuto>0.004?", já recebido "+money(baixadoAuto):"")+(aviso?"; "+aviso:"")};
+  }
+  const precisa=Math.abs(Number(automatico.valor||0)-alvoAuto)>0.004
+    ||(!semColunasCash&&Math.abs(Number(automatico.valor_baixado||0)-baixadoAuto)>0.004)
+    ||automatico.data!==dataInicio
+    ||(!semColunasCash&&(automatico.competencia!==competencia||automatico.data_vencimento!==dataInicio))
+    ||automatico.categoria!=="Receita do Trabalho";
+  if(precisa){
+    await persist("lancamentos",montarAuto(automatico,alvoAuto,baixadoAuto),{upsert:true});
+    return {acao:"atualizada",detalhe:money(alvoAuto)+(aviso?"; "+aviso:"")};
+  }
+  return {acao:aviso?"aviso":"ok",detalhe:aviso};
+}
+let sincronizandoReceitas=null;
+async function sincronizarReceitasObras(manual=false){
+  if(!currentUser) return null;
+  if(sincronizandoReceitas) return sincronizandoReceitas;
+  sincronizandoReceitas=(async()=>{
+    const resumo={criadas:[],atualizadas:[],removidas:[],avisos:[],erros:[],conferidas:0};
+    if(!canEdit()){
+      const faltando=(data.obras||[]).filter(o=>!isOverhead(o)&&Number(o.valor||0)>0
+        &&!(data.lancamentos||[]).some(l=>l.obra_id===o.id&&ehReceitaObra(l)));
+      if(faltando.length) resumo.erros.push("seu acesso é somente leitura (leitor): "+
+        faltando.length+" obra(s) com valor sem lançamento de entrada não puderam ser corrigidas");
+      return resumo;
+    }
+    for(const o of [...(data.obras||[])]){
+      if(isOverhead(o)) continue;
+      resumo.conferidas++;
+      try{
+        const r=await sincronizarReceitaObra(o);
+        if(r.acao==="criada") resumo.criadas.push(o.nome+" ("+r.detalhe+")");
+        else if(r.acao==="atualizadas"||r.acao==="atualizada") resumo.atualizadas.push(o.nome+" ("+r.detalhe+")");
+        else if(r.acao==="removida") resumo.removidas.push(o.nome);
+        if(r.acao==="aviso"||(r.detalhe&&r.detalhe.includes("acima do valor")))
+          resumo.avisos.push(o.nome+": "+r.detalhe);
+      }catch(e){
+        console.error("Receita da obra",o.nome,e);
+        resumo.erros.push(o.nome+": "+(e.message||e));
+      }
+    }
+    if(resumo.criadas.length||resumo.atualizadas.length||resumo.removidas.length)
+      notice("✔ Receitas das obras conferidas: "+resumo.criadas.length+" criada(s), "+
+        resumo.atualizadas.length+" atualizada(s), "+resumo.removidas.length+" removida(s).","ok");
+    if(resumo.avisos.length)
+      notice("⚠️ Receitas das obras: "+resumo.avisos.map(esc).join("; "),"err");
+    if(resumo.erros.length)
+      notice("⚠️ Não consegui conferir a receita de: "+resumo.erros.map(esc).join("; "),"err");
+    if(resumo.criadas.length||resumo.atualizadas.length||resumo.removidas.length) render();
+    return resumo;
+  })();
+  try{ return await sincronizandoReceitas; }
+  finally{ sincronizandoReceitas=null; }
+}
+async function conferirReceitasObras(){
+  const r=await sincronizarReceitasObras(true);
+  if(!r){ alert("Faça login primeiro."); return; }
+  const linhas=[
+    "Obras conferidas: "+r.conferidas,
+    "Entradas criadas: "+r.criadas.length+(r.criadas.length?"\n• "+r.criadas.join("\n• "):""),
+    "Atualizadas: "+r.atualizadas.length+(r.atualizadas.length?"\n• "+r.atualizadas.join("\n• "):""),
+    "Removidas (valor zerado): "+r.removidas.length+(r.removidas.length?"\n• "+r.removidas.join("\n• "):""),
+    "Avisos: "+r.avisos.length+(r.avisos.length?"\n• "+r.avisos.join("\n• "):""),
+    "Erros: "+r.erros.length+(r.erros.length?"\n• "+r.erros.join("\n• "):"")];
+  openModal(`<h2>🧾 Conferir receitas das obras</h2>
+  <p class="sub">Cada obra com valor tem lançamento de entrada somando exatamente o valor do cadastro, com a parte já recebida baixada.</p>
+  <pre style="white-space:pre-wrap;font:inherit">${esc(linhas.join("\n\n"))}</pre>
+  <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
+  render();
 }
 function ordemVencimentoAsc(a,b){
   return String(a.data_vencimento||a.data).localeCompare(String(b.data_vencimento||b.data))
@@ -2729,6 +2863,8 @@ async function registrarBaixa(lancamentoId,contaId,valor,dataBaixa){
     const atual=(data.lancamentos||[]).find(x=>x.id===lancamentoId)||l;
     await persist("lancamentos",{...atual,
       valor_baixado:Math.min(Number(atual.valor||0),Number(atual.valor_baixado||0)+v)});
+    if(atual.tipo==="entrada"){ const ob=obra(atual.obra_id);
+      if(ob) await sincronizarReceitaObra(ob).catch(e=>notice("⚠️ Baixa feita, mas a receita da obra não atualizou: "+esc(e.message||e),"err")); }
   }finally{ baixasEmAndamento.delete(lancamentoId); }
 }
 function selecionarAbertosVisiveis(){
@@ -2789,6 +2925,8 @@ async function desfazerBaixa(id){
     const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
     await removeRecord("baixas",id);
     if(l) await persist("lancamentos",{...l,valor_baixado:Math.max(0,Number(l.valor_baixado||0)-Number(b.valor))});
+    if(l&&l.tipo==="entrada"){ const ob=obra(l.obra_id);
+      if(ob) await sincronizarReceitaObra(ob).catch(e=>notice("⚠️ Estorno feito, mas a receita da obra não atualizou: "+esc(e.message||e),"err")); }
     notice("Baixa desfeita.","ok"); render();
   }catch(err){ alert("Erro: "+(err.message||err)); render(); }
 }
@@ -4458,7 +4596,8 @@ function openObraForm(id=null,hooks=null){
       }
       const saved=await persist("obras",recObra);
       try{ await sincronizarReceitaObra(saved); }
-      catch(err){ console.error("Receita automática da obra:",err); }
+      catch(err){ console.error("Receita automática da obra:",err);
+        notice("⚠️ Obra salva, mas não consegui criar/atualizar o lançamento de entrada dela: "+esc(err.message||err),"err"); }
       render();
       if(hooks?.onSaved){ hooks.onSaved(saved); notice(`Obra <strong>${esc(saved.nome)}</strong> criada e já selecionada.`,"ok"); }
       else { closeModal(); notice("Obra salva.","ok"); }
@@ -5044,6 +5183,7 @@ function openAuth(){
       currentUser=res.user;
       await loadFromSupabase();
       closeModal(); notice("Conectado ao Supabase. Suas obras agora vêm do banco de dados.","ok"); render();
+      sincronizarReceitasObras();
     }catch(err){ alert("Não consegui entrar: "+(err.message||err)); }
   };
   $("#authForm").onsubmit=e=>{ e.preventDefault(); run("signin"); };
