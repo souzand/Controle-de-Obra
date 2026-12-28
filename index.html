@@ -2846,6 +2846,179 @@ function exportarRelatorioExcel(){
   a.download="relatorio-controle-de-obra.csv"; a.click();
   URL.revokeObjectURL(a.href);
 }
+/* Exportação completa igual à planilha Lançamentos usada na importação de
+   26/12/2026: 4 abas de dados, mesmas colunas e ordem, para substituir os
+   dados das abas da planilha sem duplicar. Resumo/Relatórios da planilha
+   são fórmulas sobre essas abas e se atualizam sozinhos. */
+function dadosExportacaoPlanilha(){
+  const r2=v=>Math.round(Number(v||0)*100)/100;
+  const dataCel=isoStr=>{
+    if(!isoStr) return "";
+    const [a,m,d]=String(isoStr).slice(0,10).split("-").map(Number);
+    return (a&&m&&d)?new Date(a,m-1,d,12):"";
+  };
+  const tipoPlanilha=t=>t==="entrada"?"Entrada":"Saida";
+  const categoriaPlanilha=c=>String(c||"").trim().toLowerCase()==="transferência"
+    ?"Transferencia":String(c||"");
+  const situacaoPlanilha=s=>({andamento:"Em andamento",concluida:"Concluido",
+    planejada:"Planejada",pausada:"Pausada",cancelada:"Cancelada"})[s]||s||"";
+  const pessoaPlanilha=l=>nomePessoaLancamento(l)||"00001-ND";
+  const carroPlanilha=l=>nomeCarro(l.carro)||"001-ND";
+  const ordemLanc=(a,b)=>String(a.data).localeCompare(String(b.data))
+    ||String(a.created_at||"").localeCompare(String(b.created_at||""))
+    ||String(a.id).localeCompare(String(b.id));
+
+  const obras=(data.obras||[]).filter(o=>!isOverhead(o))
+    .sort((a,b)=>String(a.data_inicio||"").localeCompare(String(b.data_inicio||""))
+      ||String(a.nome).localeCompare(String(b.nome),"pt-BR"));
+  const regPorObra=new Map(), regsUsados=new Set();
+  for(const o of obras){
+    const m=String(o.nome||"").match(/\(REG-(\d+)\)/);
+    if(m){const reg="REG-"+m[1].padStart(5,"0");regPorObra.set(o.id,reg);regsUsados.add(reg);}
+  }
+  let proxReg=1;
+  for(const o of obras){
+    if(regPorObra.has(o.id)) continue;
+    while(regsUsados.has("REG-"+String(proxReg).padStart(5,"0"))) proxReg++;
+    const reg="REG-"+String(proxReg++).padStart(5,"0");
+    regPorObra.set(o.id,reg); regsUsados.add(reg);
+  }
+  const overheadIds=new Set((data.obras||[]).filter(isOverhead).map(o=>o.id));
+  const lancs=[...(data.lancamentos||[])].sort(ordemLanc);
+  const lancsObra=lancs.filter(l=>l.obra_id&&!overheadIds.has(l.obra_id)&&obra(l.obra_id));
+  const lancsInterno=lancs.filter(l=>!lancsObra.includes(l));
+  const codigoPorLanc=new Map();
+  lancsObra.forEach((l,i)=>codigoPorLanc.set(l.id,"FIN-"+String(i+1).padStart(5,"0")));
+  lancsInterno.forEach((l,i)=>codigoPorLanc.set(l.id,"DesIn-"+String(i+1).padStart(5,"0")));
+
+  // Registros - Obras (cabeçalho na linha 9, como na planilha)
+  const hojeIso=iso(new Date());
+  const linhasObras=obras.map(o=>{
+    const fin=obraFinanceiro(o);
+    const recebido=(data.lancamentos||[])
+      .filter(l=>l.obra_id===o.id&&l.tipo==="entrada"&&!ehTransferencia(l))
+      .reduce((t,l)=>t+Number(l.valor_baixado||0),0);
+    const valor=r2(fin.totalReceber), aReceber=r2(valor-recebido);
+    const status=valor===0?"Em Andamento"
+      :aReceber<=0.004?"Encerrado"
+      :(o.data_fim&&o.data_fim<hojeIso)?"Overdue"
+      :recebido<=0.004?"A receber":"Pago Parcial";
+    const materiais=o.status==="andamento"
+      ?(data.lancamentos||[]).filter(l=>l.obra_id===o.id&&l.tipo==="saida"
+          &&categoriaPlanilha(l.categoria)==="Materias")
+          .reduce((t,l)=>t+Number(l.valor||0),0)*(valor?aReceber/valor:1)
+      :0;
+    return [regPorObra.get(o.id),dataCel(o.data_inicio),o.nome,"Entrada",
+      "Receita do Trabalho",situacaoPlanilha(o.status),dataCel(o.data_fim),
+      valor,situacaoPlanilha(o.status),r2(recebido),aReceber,status,"","",r2(materiais)];
+  });
+  const totFaturado=r2(linhasObras.reduce((t,r)=>t+r[7],0));
+  const totRecebido=r2(linhasObras.reduce((t,r)=>t+r[9],0));
+  const totAReceber=r2(linhasObras.reduce((t,r)=>t+r[10],0));
+  const totOverdue=r2(linhasObras.filter(r=>r[11]==="Overdue").reduce((t,r)=>t+r[10],0));
+  const abaRegistros=[
+    ["Total de Obras",obras.length,"","","","Total Faturado","Valor Recebido","Valor a Receber","Overdue Cobrar"],
+    ["","","","","",totFaturado,totRecebido,totAReceber,totOverdue],
+    ["Invoices",0,"","","",totFaturado?1:0,
+      totFaturado?r2(totRecebido/totFaturado*10000)/10000:0,
+      totFaturado?r2(totAReceber/totFaturado*10000)/10000:0],
+    [],["Sem Invoices",obras.length],[],[],[],
+    ["Key ID","Data","Obra","Tipo","Categoria","Descrição","Vencimento","Valor",
+     "Situação","Recebido","A receber / A Pagar","Status","Data de Emissão","Invoice","Saldo Materias"],
+    ...linhasObras];
+
+  const abaFinanceiro=[
+    ["Key ID - Reg","Key ID - Fin","Data do Lançamento","Obra","Tipo","Categoria",
+     "Descrição","Pessoa/Diaria","Carro","Valor","A receber                  A pagar","Situação da Obra"],
+    ...lancsObra.map(l=>[regPorObra.get(l.obra_id)||"",codigoPorLanc.get(l.id),
+      dataCel(l.data),obra(l.obra_id)?.nome||"",tipoPlanilha(l.tipo),
+      categoriaPlanilha(l.categoria),l.descricao||"",pessoaPlanilha(l),
+      carroPlanilha(l),r2(l.valor),r2(valorAberto(l)),
+      situacaoPlanilha(obra(l.obra_id)?.status)])];
+
+  const abaInterno=[
+    ["Key ID - DesIn","Data do Lançamento","Tipo","Categoria","Descrição",
+     "Pessoa/Diaria","Carro","Valor","A Pagar"],
+    ...lancsInterno.map(l=>[codigoPorLanc.get(l.id),dataCel(l.data),
+      tipoPlanilha(l.tipo),categoriaPlanilha(l.categoria),l.descricao||"",
+      pessoaPlanilha(l),carroPlanilha(l),r2(l.valor),r2(valorAberto(l))])];
+
+  // Contas - Cash Flow (saldos no topo, cabeçalho na linha 6, como na planilha)
+  const ordemContas=["BofA - Sec","BofA","Cash","Venmo","Apple Cash","Art Lux"];
+  const contasAtivas=(data.contas_bancarias||[]).filter(c=>c.ativo!==false)
+    .sort((a,b)=>{
+      const ia=ordemContas.indexOf(a.nome),ib=ordemContas.indexOf(b.nome);
+      return ((ia<0?99:ia)-(ib<0?99:ib))||String(a.nome).localeCompare(String(b.nome),"pt-BR");
+    });
+  const nomeConta=id=>(data.contas_bancarias||[]).find(c=>c.id===id)?.nome||"";
+  const eventos=[];
+  for(const b of data.baixas||[]){
+    const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
+    if(!l) continue;
+    eventos.push({data:b.data_baixa,criado:b.created_at||"",lanc:l,valor:Number(b.valor||0),
+      banco:nomeConta(b.conta_id),entrada:l.tipo==="entrada"});
+  }
+  for(const t of data.transferencias_contas||[]){
+    eventos.push({data:t.data,criado:t.created_at||"",transf:t,valor:Number(t.valor||0),
+      banco:nomeConta(t.conta_origem_id),entrada:false});
+    eventos.push({data:t.data,criado:t.created_at||"",transf:t,valor:Number(t.valor||0),
+      banco:nomeConta(t.conta_destino_id),entrada:true});
+  }
+  eventos.sort((a,b)=>String(a.data).localeCompare(String(b.data))
+    ||String(a.criado).localeCompare(String(b.criado)));
+  const baixadoAcum=new Map(), saldoBanco=new Map();
+  const linhasCash=eventos.map(ev=>{
+    const saldoAnt=saldoBanco.get(ev.banco)||0;
+    const saldo=r2(saldoAnt+(ev.entrada?ev.valor:-ev.valor));
+    saldoBanco.set(ev.banco,saldo);
+    if(ev.transf)
+      return ["Ausente","",dataCel(ev.data),"Interno Moviment.","Transferencia",
+        ev.transf.descricao||"","",r2(ev.valor),0,ev.banco,
+        ev.entrada?r2(ev.valor):"",ev.entrada?"":r2(ev.valor),saldo,
+        ev.entrada?"Recebido":"Pago"];
+    const l=ev.lanc, acum=r2((baixadoAcum.get(l.id)||0)+ev.valor);
+    baixadoAcum.set(l.id,acum);
+    const daObra=lancsObra.includes(l);
+    return [daObra?(regPorObra.get(l.obra_id)||""):"Ausente",
+      codigoPorLanc.get(l.id)||"",dataCel(ev.data),
+      daObra?(obra(l.obra_id)?.nome||""):"Interno Moviment.",
+      categoriaPlanilha(l.categoria),
+      nomePessoaLancamento(l),nomeCarro(l.carro),r2(l.valor),
+      r2(Number(l.valor||0)-acum),ev.banco,
+      ev.entrada?r2(ev.valor):"",ev.entrada?"":r2(ev.valor),saldo,
+      ev.entrada?"Recebido":"Pago"];
+  });
+  const saldosContas=contasAtivas.map(c=>r2(saldoConta(c)));
+  const abaCashFlow=[
+    ["","Contas / Saldos"],
+    ["",...contasAtivas.map(c=>c.nome),"Saldo Total"],
+    ["",...saldosContas,r2(saldosContas.reduce((t,v)=>t+v,0))],
+    [],[],
+    ["Key ID - REG","Key ID - Fin","Data do Lançamento","Obra","Categoria",
+     "Pessoa","Carro","Valor","Saldo Remanescente","Banco","Entrada","Saida",
+     "Saldo","Confirmação"],
+    ...linhasCash];
+
+  return {"Registros - Obras":abaRegistros,"Reg - Financeiro":abaFinanceiro,
+    "Interno (Mov)":abaInterno,"Contas - Cash Flow":abaCashFlow};
+}
+function exportarPlanilhaLancamentos(){
+  if(!window.XLSX){alert("A biblioteca de Excel ainda não carregou. Recarregue a página e tente de novo.");return;}
+  const abas=dadosExportacaoPlanilha();
+  const wb=XLSX.utils.book_new();
+  const larguras={"Registros - Obras":[12,12,42,10,20,16,12,14,14,14,16,14,14,10,14],
+    "Reg - Financeiro":[12,12,16,42,10,22,34,22,18,14,22,16],
+    "Interno (Mov)":[13,16,10,24,34,22,18,14,14],
+    "Contas - Cash Flow":[12,12,16,42,22,22,18,14,18,16,14,14,14,14]};
+  for(const [nome,linhas] of Object.entries(abas)){
+    const ws=XLSX.utils.aoa_to_sheet(linhas,{cellDates:true});
+    ws["!cols"]=(larguras[nome]||[]).map(w=>({wch:w}));
+    for(const cel of Object.values(ws))
+      if(cel&&cel.t==="d") cel.z="dd/mm/yyyy";
+    XLSX.utils.book_append_sheet(wb,ws,nome);
+  }
+  XLSX.writeFile(wb,`lancamentos-controle-de-obra-${iso(new Date())}.xlsx`);
+}
 /* ---------- Relatório semanal ----------
    Semana escolhida pela DATA DO LANÇAMENTO (semana trabalhada), de segunda
    a domingo. Um agrupamento por vez: pessoas (com subcontratados e
@@ -3139,6 +3312,7 @@ function renderRelatorios(){
     ${[["semanal","📅 Relatório semanal"],["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"],["receberpagar","💵 A receber / a pagar"],["todasobras","🗂️ Todas as obras"],["carros","🚐 Gasto por carro"],["categorias","🧾 Onde foi o dinheiro"],["comparar","⚖️ Comparar meses"],["fluxo","🌊 Fluxo 30 dias"],["vermelho","🔴 Obras no vermelho"],["transferencias","⇄ Transferências"]]
       .map(([v,r])=>`<button class="tab ${relatorioAtivo===v?"active":""}" type="button" onclick="relatorioAtivo='${v}';renderRelatorios()">${r}</button>`).join("")}
     <button class="tab" type="button" onclick="${relatorioAtivo==="semanal"?"exportarRelatorioSemanalExcel()":"exportarRelatorioExcel()"}">⬇️ Exportar Excel</button>
+    <button class="tab" type="button" onclick="exportarPlanilhaLancamentos()">📋 Exportar igual planilha Lançamentos</button>
   </div>
   ${relatorioAtivo==="semanal"?htmlRelatorioSemanal():""}
   ${relatorioAtivo==="categorias"?(()=>{
