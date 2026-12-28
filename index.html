@@ -2566,6 +2566,7 @@ function renderCashFlow(){
         <div style="flex:1;min-width:220px"><strong>${l?(l.tipo==="entrada"?"⬆️":"⬇️")+" "+esc(l.categoria):"lançamento removido"}</strong>${l&&l.descricao?" — "+esc(l.descricao):""}
         <small style="display:block">baixado em ${fmt(b.data_baixa)} na conta ${esc(c?c.nome:"—")}${b.criado_por_email?" por "+esc(b.criado_por_email):""}</small></div>
         <strong>${money(b.valor)}</strong>
+        <button class="btn small" type="button" onclick="openTrocarContaBaixa('${b.id}')">Trocar de conta</button>
         <button class="btn small danger" type="button" onclick="desfazerBaixa('${b.id}')">Desfazer baixa</button>
       </div>`;}).join("")||'<p class="hint">Nenhuma baixa ainda.</p>'}
     ${(data.transferencias_contas||[]).length?`<p style="font-size:15px;margin-top:16px"><strong>⇄ Transferências</strong> <span class="hint">(não entram no relatório: não são receita nem despesa)</span></p>
@@ -2683,6 +2684,38 @@ async function desfazerBaixa(id){
     notice("Baixa desfeita.","ok"); render();
   }catch(err){ alert("Erro: "+(err.message||err)); render(); }
 }
+function openTrocarContaBaixa(id,voltarUltimos){
+  const b=(data.baixas||[]).find(x=>x.id===id); if(!b) return;
+  const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
+  const atual=(data.contas_bancarias||[]).find(c=>c.id===b.conta_id);
+  const contas=(data.contas_bancarias||[]).filter(c=>c.ativo!==false&&c.id!==b.conta_id);
+  if(!contas.length){ alert("Não há outra conta ativa para trocar."); return; }
+  const voltar=voltarUltimos?"openUltimos()":"closeModal()";
+  openModal(`<h2>Trocar de conta</h2>
+  <p class="sub">Baixa de <strong>${money(b.valor)}</strong>${l?" · "+(l.tipo==="entrada"?"⬆️ entrada":"⬇️ saída")+" · "+esc(l.categoria)+(l.descricao?" — "+esc(l.descricao):""):""}<br>
+  Baixa de ${fmt(b.data_baixa)} · conta atual: <strong>${esc(atual?atual.nome:"—")}</strong>.<br>
+  Só a conta muda — valor, data e lançamento ficam os mesmos, e os saldos das duas contas se acertam.</p>
+  <form id="trocaContaForm"><div class="form">
+    <div class="field full"><label>Nova conta *</label>
+      <select name="conta_id" class="conta-baixa-select" required>
+        <option value="">Selecione a conta</option>
+        ${contas.map(c=>`<option value="${c.id}">${esc(c.nome)}${c.banco?" — "+esc(c.banco):""}</option>`).join("")}
+      </select></div>
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="${voltar}">Cancelar</button>
+    <button class="btn primary" type="submit">✔ Trocar de conta</button></div></form>`);
+  $("#trocaContaForm").onsubmit=async e=>{
+    e.preventDefault(); const v=formData(e.target);
+    if(!v.conta_id){ alert("Escolha a nova conta da baixa."); return; }
+    try{
+      await persist("baixas",{...b,conta_id:v.conta_id});
+      const nova=(data.contas_bancarias||[]).find(c=>c.id===v.conta_id);
+      notice(`✔ Baixa trocada para a conta ${nova?nova.nome:""}.`,"ok");
+      render();
+      if(voltarUltimos) openUltimos(); else closeModal();
+    }catch(err){ alert("Erro ao trocar de conta: "+(err.message||err)); }
+  };
+}
 function openTransferForm(){
   const contas=(data.contas_bancarias||[]).filter(c=>c.ativo!==false);
   if(contas.length<2){ alert("Cadastre pelo menos duas contas para transferir."); return; }
@@ -2740,7 +2773,7 @@ function openUltimos(){
       :d.toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
   };
   openModal(`<h2>🕘 Últimos lançamentos</h2>
-  <p class="sub">Movimentação e baixas do Cash Flow, mais recentes primeiro. Exclua o lançamento ou estorne a baixa se algo estiver errado.</p>
+  <p class="sub">Movimentação e baixas do Cash Flow, mais recentes primeiro. Exclua o lançamento, estorne a baixa ou troque a conta da baixa se algo estiver errado.</p>
   ${eventos.slice(0,80).map(ev=>{
     if(ev.tipo==="baixa"){
       const l=(data.lancamentos||[]).find(x=>x.id===ev.b.lancamento_id);
@@ -2748,6 +2781,7 @@ function openUltimos(){
       return `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
       <div style="flex:1;min-width:240px"><strong>✔ Baixa ${money(ev.b.valor)}</strong> ${l?"· "+esc(l.categoria)+(l.descricao?" — "+esc(l.descricao):""):""}
       <small style="display:block">${fmtQuando(ev.quando)} · conta ${esc(c?c.nome:"—")} · baixa de ${fmt(ev.b.data_baixa)}${l?" · "+esc(nomeObra(obra(l.obra_id))):""}</small></div>
+      <button class="btn small" type="button" onclick="openTrocarContaBaixa('${ev.b.id}',true)">Trocar de conta</button>
       <button class="btn small danger" type="button" onclick="desfazerBaixa('${ev.b.id}').then(openUltimos)">Estornar baixa</button></div>`;
     }
     const l=ev.l;
