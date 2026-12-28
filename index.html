@@ -2555,28 +2555,32 @@ async function sincronizarReceitaObra(o){
     &&l.tipo==="entrada"&&!ehTransferencia(l)
     &&semAcento(l.categoria).trim()==="receita do trabalho");
   const automatico=receitas.find(l=>l.descricao===DESCRICAO_RECEITA_OBRA);
+  // Recebimento parcial: a parte ja baixada nas entradas da obra
+  // aparece baixada no lancamento automatico; o resto fica em aberto.
+  const idsEntrada=new Set((data.lancamentos||[]).filter(l=>l.obra_id===o.id&&l.tipo==="entrada"&&!ehTransferencia(l)).map(l=>l.id));
+  const recebido=Math.min(valor,(data.baixas||[]).filter(b=>idsEntrada.has(b.lancamento_id))
+    .reduce((t,b)=>t+Number(b.valor||0),0));
   const dataInicio=o.data_inicio||iso(new Date());
   const competencia=String(dataInicio).slice(0,7);
   if(automatico){
     if(Math.abs(Number(automatico.valor||0)-valor)>0.004
+       ||Math.abs(Number(automatico.valor_baixado||0)-recebido)>0.004
        ||automatico.competencia!==competencia||automatico.data!==dataInicio)
-      await persist("lancamentos",{...automatico,valor,data:dataInicio,
+      await persist("lancamentos",{...automatico,valor,valor_baixado:recebido,data:dataInicio,
         data_vencimento:dataInicio,competencia});
     return;
   }
   if(receitas.length) return; // ja tem receita (importada/manual): nao duplica
   const rec={id:uid(),obra_id:o.id,tipo:"entrada",categoria:"Receita do Trabalho",
-    data:dataInicio,valor,descricao:DESCRICAO_RECEITA_OBRA};
+    data:dataInicio,valor,valor_baixado:recebido,descricao:DESCRICAO_RECEITA_OBRA};
   if(!(supabaseClient && currentUser && migrationPendingCash)){
     rec.data_vencimento=dataInicio; rec.competencia=competencia; rec.manual=false;
   }
   if(!migrationPendingPacote){ rec.subcontratado_id=null; rec.pessoa_id=null; rec.valor_extra=false; }
   await persist("lancamentos",rec);
 }
-let receitasSincronizadas=false;
 async function sincronizarReceitasObras(){
-  if(receitasSincronizadas||!currentUser) return;
-  receitasSincronizadas=true;
+  if(!currentUser) return;
   let criadas=0;
   for(const o of (data.obras||[])){
     if(isOverhead(o)||Number(o.valor||0)<=0) continue;
