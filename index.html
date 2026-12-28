@@ -2499,6 +2499,12 @@ function ordemCronologicaDesc(campoData){
   return (a,b)=>momentoRegistro(b,campoData).localeCompare(momentoRegistro(a,campoData))
     ||String(b.id||"").localeCompare(String(a.id||""));
 }
+// A receber/a pagar: vencimento mais antigo (mais vencido) primeiro.
+function ordemVencimentoAsc(a,b){
+  return String(a.data_vencimento||a.data).localeCompare(String(b.data_vencimento||b.data))
+    ||String(a.data||"").localeCompare(String(b.data||""))
+    ||momentoRegistro(a,"data").localeCompare(momentoRegistro(b,"data"));
+}
 function renderCashFlow(){
   const el=$("#cashflowList"); if(!el) return;
   const focoBusca=focoBuscaAtual("cashBuscaInput");
@@ -2516,8 +2522,7 @@ function renderCashFlow(){
     .filter(l=>buscaLancamento(l,cashBusca.trim().toLowerCase()))
     .filter(l=>!cashTipo||l.tipo===cashTipo)
     .filter(l=>!limitePeriodo||String(l.data_vencimento||l.data)<=limitePeriodo)
-    .sort((x,y)=>cashOrdem==="valor"?valorAberto(y)-valorAberto(x)
-      :String(x.data_vencimento||x.data).localeCompare(String(y.data_vencimento||y.data)));
+    .sort(ordemVencimentoAsc);
   const contaOptions='<option value="">Selecione a conta</option>'+contas.map(c=>`<option value="${c.id}">${esc(c.nome)}${c.banco?" — "+esc(c.banco):""}</option>`).join("");
   const totalContas=contas.reduce((t,c)=>t+saldoConta(c),0);
   el.innerHTML=`
@@ -2552,9 +2557,6 @@ function renderCashFlow(){
       <div class="field" style="margin:0"><label>Vence até</label>
         <select onchange="cashPeriodo=this.value;renderCashFlow()">
           ${[["","Qualquer data"],["hoje","Hoje"],["amanha","Amanhã"],["semana","7 dias"],["mes","30 dias"]].map(([v,r])=>`<option value="${v}" ${cashPeriodo===v?"selected":""}>${r}</option>`).join("")}</select></div>
-      <div class="field" style="margin:0"><label>Ordenar</label>
-        <select onchange="cashOrdem=this.value;renderCashFlow()">
-          ${[["vencimento","Vencimento"],["valor","Maior valor"]].map(([v,r])=>`<option value="${v}" ${cashOrdem===v?"selected":""}>${r}</option>`).join("")}</select></div>
       <button class="btn" type="button" onclick="selecionarAbertosVisiveis()">Marcar todos os visíveis</button>
     </div>
     ${abertas.length?abertas.map(l=>`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
@@ -2758,7 +2760,7 @@ let relatorioAtivo="competencia";
 let relSemanal={inicio:iso(startOfWeek(new Date())),agrupar:"pessoas",abertos:new Set()};
 let carrosAbertos=new Set();
 let obraReportBusca="";
-let cashBusca="",cashTipo="",cashPeriodo="",cashOrdem="vencimento";
+let cashBusca="",cashTipo="",cashPeriodo="";
 function textoLancamento(l){
   return [l.categoria,l.descricao,obra(l.obra_id)?.nome,
     l.pessoa_id?pessoa(l.pessoa_id)?.nome:"",l.subcontratado_id?subcontratado(l.subcontratado_id)?.nome:"",
@@ -3093,8 +3095,7 @@ function dadosRelatorioSemanal(){
   const lancs=(data.lancamentos||[])
     .filter(l=>!ehTransferencia(l)&&valorAberto(l)>0.004)
     .filter(l=>venceNaSemana(l)||encaixeDaSemana(l))
-    .sort((a,b)=>String(a.data_vencimento||a.data).localeCompare(String(b.data_vencimento||b.data))
-      ||a.data.localeCompare(b.data)||a.tipo.localeCompare(b.tipo));
+    .sort(ordemVencimentoAsc);
   const mapa=new Map();
   for(const l of lancs){
     let chave,nome,ordem=0;
@@ -3118,8 +3119,11 @@ function dadosRelatorioSemanal(){
     mapa.get(chave).lancs.push(l);
   }
   const grupos=[...mapa.values()]
-    .map(g=>({...g,...somasSemanal(g.lancs)}))
-    .sort((a,b)=>a.ordem-b.ordem||a.nome.localeCompare(b.nome,"pt-BR"));
+    .map(g=>({...g,...somasSemanal(g.lancs),
+      vencMaisAntigo:g.lancs.reduce((m,l)=>{const v=String(l.data_vencimento||l.data);return !m||v<m?v:m;},"")}))
+    .sort((a,b)=>a.ordem-b.ordem
+      ||a.vencMaisAntigo.localeCompare(b.vencMaisAntigo)
+      ||a.nome.localeCompare(b.nome,"pt-BR"));
   const encaixesSemana=lancs.filter(l=>encaixeDaSemana(l)&&l.tipo==="saida")
     .reduce((t,l)=>t+valorAberto(l),0);
   return {inicio,fim,lancs,grupos,totais:somasSemanal(lancs),encaixesSemana};
@@ -3337,14 +3341,8 @@ function renderRelatorios(){
     custoPessoa.set(nome,(custoPessoa.get(nome)||0)+Number(l.valor||0));
   }
   const pessoasCusto=[...custoPessoa.entries()].sort((a,b)=>b[1]-a[1]);
-  // próximos vencimentos em aberto (sub vira prioridade após recebimento da obra)
-  const obrasRecebidas=new Set((data.lancamentos||[])
-    .filter(l=>l.tipo==="entrada"&&Number(l.valor_baixado||0)>0).map(l=>l.obra_id));
-  const vencimentos=[...abertos].sort((a,b)=>{
-    const prio=x=>(x.subcontratado_id&&obrasRecebidas.has(x.obra_id))?0:1;
-    return prio(a)-prio(b)||
-      String(a.data_vencimento||a.data).localeCompare(String(b.data_vencimento||b.data));
-  }).slice(0,30);
+  // vencimentos em aberto: mais vencido primeiro (prioridade do sub é só selo)
+  const vencimentos=[...abertos].sort(ordemVencimentoAsc).slice(0,30);
   el.innerHTML=`
   ${relatorioAtivo==="semanal"?"":`<div class="fin-summary" style="margin:14px 16px 0;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
     <div><b class="money-in">${money(receita)}</b><span>Receita do período</span></div>
@@ -3468,7 +3466,7 @@ function renderRelatorios(){
   </div>`:""}
   ${relatorioAtivo==="vencimentos"?`<div class="relatorio" style="margin:14px 16px 16px">
     <p style="font-size:15px"><strong>⏳ A receber e próximos vencimentos a pagar</strong>
-    <span class="hint">(só valores em aberto, incluindo parciais; subcontratado cuja obra já foi recebida aparece como prioridade)</span></p>
+    <span class="hint">(só valores em aberto, incluindo parciais; mais vencido primeiro; subcontratado cuja obra já foi recebida aparece com selo de prioridade)</span></p>
     ${vencimentos.length?vencimentos.map(l=>{
       const prioridade=prioridadeSub(l)&&(prioridadeSub(l).integral||prioridadeSub(l).liberado>0.004);
       return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
@@ -3508,7 +3506,7 @@ function renderRelatorios(){
       (!filtroAberto.tipos.size||filtroAberto.tipos.has(l.tipo))&&
       (!filtroAberto.pessoas.size||filtroAberto.pessoas.has(nomeDe(l)))&&
       (!filtroAberto.categorias.size||filtroAberto.categorias.has(l.categoria)))
-      .sort((a,b)=>String(a.data_vencimento||a.data).localeCompare(String(b.data_vencimento||b.data)));
+      .sort(ordemVencimentoAsc);
     const totReceber=filtrados.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+valorAberto(l),0);
     const totPagar=filtrados.filter(l=>l.tipo==="saida").reduce((t,l)=>t+valorAberto(l),0);
     const checks=(lista,conjunto,fn)=>lista.map(nome=>
