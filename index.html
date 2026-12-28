@@ -581,9 +581,11 @@ function obraFinanceiro(o){
     ? lancs.filter(l=>l.tipo==="saida" && l.subcontratado_id===o.subcontratado_id)
         .reduce((t,l)=>t+Number(l.valor||0),0) : 0;
   const outrasSaidas=saidas-pagoSub;
-  return {entradas,saidas,valorObra,extra,totalReceber,valorSub,pagoSub,
+  const recebido=lancs.filter(l=>l.tipo==="entrada")
+    .reduce((t,l)=>t+Number(l.valor_baixado||0),0);
+  return {entradas,saidas,valorObra,extra,totalReceber,valorSub,pagoSub,recebido,
     restanteSub:valorSub-pagoSub,outrasSaidas,
-    faltaReceber:Math.max(0,totalReceber-entradas),
+    faltaReceber:Math.max(0,totalReceber-recebido),
     ficaEmpresa:totalReceber-valorSub-outrasSaidas};
 }
 function subTotais(subId){
@@ -1111,9 +1113,9 @@ function openObraReport(id){
   const lancs=(data.lancamentos||[]).filter(l=>l.obra_id===id&&!ehTransferencia(l))
     .filter(l=>buscaLancamento(l,obraReportBusca.trim().toLowerCase()))
     .filter(l=>f.tipo==="competencia" ? (!f.valor||l.competencia===f.valor) : dentro(l.data))
-    .sort(ordemCronologicaDesc("data"));
+    .sort(ordemCronologicaAsc("data"));
   const allocs=data.alocacoes.filter(a=>a.obra_id===id && dentro(a.data_inicio))
-    .sort((a,b)=>b.data_inicio.localeCompare(a.data_inicio));
+    .sort((a,b)=>a.data_inicio.localeCompare(b.data_inicio));
   const entradas=lancs.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
   const saidas=lancs.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
   const aberto=lancs.reduce((t,l)=>t+valorAberto(l)*(l.tipo==="entrada"?1:-1),0);
@@ -1140,7 +1142,7 @@ function openObraReport(id){
     <div><b class="${entradas-saidas>=0?"money-in":"money-out"}">${money(entradas-saidas)}</b><span>Diferença</span></div>
     <div><b>${money(Math.abs(aberto))}</b><span>${aberto>=0?"A receber em aberto":"A pagar em aberto"}</span></div>
   </div>
-  ${!isOverhead(o)?`<div class="relatorio"><p>💵 Valor da obra: <strong>${fin.valorObra>0?money(fin.valorObra):"não informado"}</strong>${fin.extra>0?" + extra "+money(fin.extra):""} · total a receber <strong>${money(fin.totalReceber)}</strong> · recebido ${money(fin.entradas)} · falta receber <strong>${money(fin.faltaReceber)}</strong></p>
+  ${!isOverhead(o)?`<div class="relatorio"><p>💵 Valor da obra: <strong>${fin.valorObra>0?money(fin.valorObra):"não informado"}</strong>${fin.extra>0?" + extra "+money(fin.extra):""} · total a receber <strong>${money(fin.totalReceber)}</strong> · recebido ${money(fin.recebido)} · falta receber <strong>${money(fin.faltaReceber)}</strong></p>
   ${sub?`<p>🤝 Subcontratado: <strong>${esc(sub.nome)}</strong> · repasse ${money(fin.valorSub)} · pago ${money(fin.pagoSub)} · falta pagar <strong>${money(fin.restanteSub)}</strong></p>`:""}
   <p>🏢 Fica para a empresa: <strong>${money(fin.ficaEmpresa)}</strong></p>
   ${o.fechador_id&&fechador(o.fechador_id)?`<p>🤝 Fechada por: <strong>${esc(fechador(o.fechador_id).nome)}</strong></p>`:""}
@@ -1154,9 +1156,10 @@ function openObraReport(id){
   <h3 style="margin:16px 0 6px">💰 Lançamentos</h3>
   ${lancs.length?lancs.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line)">
     <div style="flex:1;min-width:220px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-    <small style="display:block">${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small></div>
+    <small style="display:block">${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small>${infoBaixaHtml(l)}</div>
     <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong>
     <button class="btn small" type="button" onclick="duplicarLancamento('${l.id}').then(()=>openObraReport('${id}'))">Duplicar</button>
+    ${botaoVerArquivo(l)}
     <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
     <button class="btn small danger" type="button" onclick="deleteLancamento('${l.id}').then(()=>openObraReport('${id}'))">Excluir</button>
     </div>`).join("")
@@ -2504,6 +2507,72 @@ function ordemCronologicaDesc(campoData){
     ||String(b.id||"").localeCompare(String(a.id||""));
 }
 // A receber/a pagar: vencimento mais antigo (mais vencido) primeiro.
+function ordemCronologicaAsc(campoData){
+  return (a,b)=>String(a[campoData]||"").localeCompare(String(b[campoData]||""))
+    ||momentoRegistro(a,campoData).localeCompare(momentoRegistro(b,campoData))
+    ||String(a.id||"").localeCompare(String(b.id||""));
+}
+// "Baixado na conta X na data Y" (todas as baixas, mais velha primeiro).
+function infoBaixaHtml(l){
+  if(Number(l.valor_baixado||0)<=0.004) return "";
+  const baixas=(data.baixas||[]).filter(b=>b.lancamento_id===l.id)
+    .sort(ordemCronologicaAsc("data_baixa"));
+  if(!baixas.length)
+    return `<small style="display:block">✔ Baixado ${money(l.valor_baixado)} (conta não registrada)</small>`;
+  return baixas.map(b=>{
+    const c=(data.contas_bancarias||[]).find(x=>x.id===b.conta_id);
+    return `<small style="display:block">✔ Baixado na conta ${esc(c?c.nome:"—")} na data ${fmt(b.data_baixa)}${baixas.length>1||Number(b.valor)<Number(l.valor)-0.004?" ("+money(b.valor)+")":""}</small>`;
+  }).join("");
+}
+function botaoVerArquivo(l){
+  return l.arquivo_path
+    ? `<button class="btn small" type="button" title="Ver foto/arquivo anexado" onclick="verArquivoLancamento('${l.id}')">📎 Ver arquivo</button>`
+    : "";
+}
+function ehMaterial(l){
+  return ["materiais","materias"].includes(semAcento(l.categoria).trim());
+}
+// Saldo de material da obra: material total x parte ainda nao recebida.
+// Ex.: material 1.000, obra 10.000, recebido 50% -> saldo 500.
+function materialObra(o){
+  const material=(data.lancamentos||[])
+    .filter(l=>l.obra_id===o.id&&l.tipo==="saida"&&ehMaterial(l)&&!ehTransferencia(l))
+    .reduce((t,l)=>t+Number(l.valor||0),0);
+  const fin=obraFinanceiro(o);
+  const pctRecebido=fin.totalReceber>0
+    ? Math.min(1,Math.max(0,fin.recebido/fin.totalReceber)) : 0;
+  return {material,pctRecebido,saldo:material*(1-pctRecebido),fin};
+}
+const DESCRICAO_RECEITA_OBRA="Valor da obra (automático)";
+// Valor da obra vira lancamento de entrada (Receita do Trabalho) na
+// competencia do mes de inicio da obra. Nao duplica: se ja existe receita
+// lancada/importada, nao cria outra; o automatico e atualizado no valor.
+async function sincronizarReceitaObra(o){
+  if(!o||isOverhead(o)) return;
+  const valor=Number(o.valor||0);
+  if(valor<=0) return; // valor zero: nenhum lancamento ate inserir valor
+  const receitas=(data.lancamentos||[]).filter(l=>l.obra_id===o.id
+    &&l.tipo==="entrada"&&!ehTransferencia(l)
+    &&semAcento(l.categoria).trim()==="receita do trabalho");
+  const automatico=receitas.find(l=>l.descricao===DESCRICAO_RECEITA_OBRA);
+  const dataInicio=o.data_inicio||iso(new Date());
+  const competencia=String(dataInicio).slice(0,7);
+  if(automatico){
+    if(Math.abs(Number(automatico.valor||0)-valor)>0.004
+       ||automatico.competencia!==competencia||automatico.data!==dataInicio)
+      await persist("lancamentos",{...automatico,valor,data:dataInicio,
+        data_vencimento:dataInicio,competencia});
+    return;
+  }
+  if(receitas.length) return; // ja tem receita (importada/manual): nao duplica
+  const rec={id:uid(),obra_id:o.id,tipo:"entrada",categoria:"Receita do Trabalho",
+    data:dataInicio,valor,descricao:DESCRICAO_RECEITA_OBRA};
+  if(!(supabaseClient && currentUser && migrationPendingCash)){
+    rec.data_vencimento=dataInicio; rec.competencia=competencia; rec.manual=false;
+  }
+  if(!migrationPendingPacote){ rec.subcontratado_id=null; rec.pessoa_id=null; rec.valor_extra=false; }
+  await persist("lancamentos",rec);
+}
 function ordemVencimentoAsc(a,b){
   return String(a.data_vencimento||a.data).localeCompare(String(b.data_vencimento||b.data))
     ||String(a.data||"").localeCompare(String(b.data||""))
@@ -2572,8 +2641,9 @@ function renderCashFlow(){
     ${abertas.length?abertas.map(l=>`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <input type="checkbox" class="baixa-check" value="${l.id}" aria-label="Selecionar para baixa">
       <div style="flex:1;min-width:220px"><strong>${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-        <small style="display:block">${esc(obra(l.obra_id)?.nome||"")} · lançado ${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""}${Number(l.valor_baixado||0)>0?" · já baixado "+money(l.valor_baixado):""}</small>${seloPrioridadeSub(l)}</div>
+        <small style="display:block">${esc(obra(l.obra_id)?.nome||"")} · lançado ${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""}${Number(l.valor_baixado||0)>0?" · já baixado "+money(l.valor_baixado):""}</small>${infoBaixaHtml(l)}${seloPrioridadeSub(l)}</div>
       <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong>
+      ${botaoVerArquivo(l)}
       <button class="btn small" type="button" title="Baixa total na conta e data escolhidas acima" onclick="baixaRapida('${l.id}')">✔ Baixar</button>
       <button class="btn small" type="button" onclick="openBaixaForm('${l.id}')">Parcial…</button>
     </div>`).join(""):'<p class="hint">Nada em aberto. 🎉</p>'}
@@ -2811,8 +2881,9 @@ function openUltimos(){
     const l=ev.l;
     return `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
     <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️ Entrada":"⬇️ Saída"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-    <small style="display:block">${fmtQuando(ev.quando)} · ${esc(nomeObra(obra(l.obra_id)))} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small></div>
+    <small style="display:block">${fmtQuando(ev.quando)} · ${esc(nomeObra(obra(l.obra_id)))} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small>${infoBaixaHtml(l)}</div>
     <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong>
+    ${botaoVerArquivo(l)}
     <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
     <button class="btn small danger" type="button" onclick="deleteLancamento('${l.id}').then(openUltimos)">Excluir</button></div>`;
   }).join("")||'<p class="hint">Nada ainda.</p>'}
@@ -2832,12 +2903,13 @@ function renderBuscaGlobal(q){
   const el=$("#buscaGlobalResultados"); if(!el) return;
   if(q.length<2){ el.innerHTML='<p class="hint">Digite pelo menos 2 letras ou um valor.</p>'; return; }
   const achados=(data.lancamentos||[]).filter(l=>buscaLancamento(l,q))
-    .sort((a,b)=>b.data.localeCompare(a.data)).slice(0,50);
+    .sort(ordemCronologicaAsc("data")).slice(0,50);
   el.innerHTML=achados.length?achados.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
     <div style="flex:1;min-width:220px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-    <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small></div>
+    <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small>${infoBaixaHtml(l)}</div>
     <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong>
     <button class="btn small" type="button" onclick="openObraReport('${l.obra_id}')">Abrir obra</button>
+    ${botaoVerArquivo(l)}
     <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
   </div>`).join(""):'<p class="hint">Nada encontrado.</p>';
 }
@@ -2862,7 +2934,7 @@ function openOcorrencias(){
     if(!porDia.has(b.data_baixa)) porDia.set(b.data_baixa,{lancados:[],baixados:[]});
     porDia.get(b.data_baixa).baixados.push(b);
   }
-  const dias=[...porDia.keys()].sort().reverse().slice(0,60);
+  const dias=[...porDia.keys()].sort().slice(-60);
   const linha=(rotulo,ls,valorFn)=>ls.length?`<div style="display:grid;grid-template-columns:1fr 130px 130px 130px;gap:8px;padding:6px 0;border-top:1px solid var(--line)">
     <span>${rotulo}</span><strong>${money(ls.reduce((t,l)=>t+Number(l.valor||0),0))}</strong>
     <strong>${money(ls.reduce((t,l)=>t+valorFn(l),0))}</strong>
@@ -2885,6 +2957,47 @@ function nomeCarro(c){ return String(c||"").replace(/^\d+\s*-\s*/,"").trim(); }
 function alternarCarro(c){ carrosAbertos.has(c)?carrosAbertos.delete(c):carrosAbertos.add(c); renderRelatorios(); }
 let filtroAberto={tipo:"mes",inicio:"",fim:"",pessoas:new Set(),categorias:new Set(),tipos:new Set()};
 let obrasAbertasRel=new Set();
+let obrasFiltroRel=new Set();
+function adicionarObraFiltroRel(id){
+  if(id) obrasFiltroRel.add(id);
+  renderRelatorios(); melhorarFiltrosBuscaveis();
+}
+function removerObraFiltroRel(id){
+  obrasFiltroRel.delete(id);
+  renderRelatorios(); melhorarFiltrosBuscaveis();
+}
+function limparFiltroObrasRel(){
+  obrasFiltroRel.clear();
+  renderRelatorios(); melhorarFiltrosBuscaveis();
+}
+// Exporta (CSV Excel) os lancamentos do periodo das obras selecionadas
+// em Todas as obras; sem selecao, exporta todas.
+function exportarObrasSelecionadas(){
+  const ini=$("#relInicioAno")?$("#relInicioAno").value+"-"+$("#relInicioMes").value:"";
+  const fim=$("#relFimAno")?$("#relFimAno").value+"-"+$("#relFimMes").value:"";
+  const linhas=[["Obra","Data","Vencimento","Competência","Tipo","Categoria","Descrição","Pessoa/Sub","Valor","Baixado","Em aberto","Baixa (conta e data)"]];
+  const lista=(data.lancamentos||[]).filter(l=>!ehTransferencia(l))
+    .filter(l=>{const comp=l.competencia||String(l.data||"").slice(0,7);
+      return (!ini||comp>=ini)&&(!fim||comp<=fim);})
+    .filter(l=>!obrasFiltroRel.size||obrasFiltroRel.has(l.obra_id))
+    .sort((a,b)=>nomeObra(obra(a.obra_id)).localeCompare(nomeObra(obra(b.obra_id)))
+      ||ordemCronologicaAsc("data")(a,b));
+  for(const l of lista){
+    const baixas=(data.baixas||[]).filter(b=>b.lancamento_id===l.id)
+      .sort(ordemCronologicaAsc("data_baixa"))
+      .map(b=>{const c=(data.contas_bancarias||[]).find(x=>x.id===b.conta_id);
+        return `${c?c.nome:"—"} em ${fmt(b.data_baixa)} (${money(b.valor)})`;}).join(" · ");
+    linhas.push([nomeObra(obra(l.obra_id)),l.data,l.data_vencimento||"",l.competencia||"",
+      l.tipo,l.categoria,l.descricao||"",nomePessoaLancamento(l),
+      Number(l.valor||0).toFixed(2),Number(l.valor_baixado||0).toFixed(2),
+      valorAberto(l).toFixed(2),baixas]);
+  }
+  const csv="\ufeff"+linhas.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(";")).join("\n");
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+  a.download="todas-as-obras-selecionadas.csv"; a.click();
+  URL.revokeObjectURL(a.href);
+}
 function barraGrafico(rotulo,valor,maximo,classe){
   const pct=maximo>0?Math.max(2,Math.round(Math.abs(valor)/maximo*100)):0;
   return `<div style="display:flex;gap:10px;align-items:center;padding:5px 0">
@@ -3367,7 +3480,7 @@ function renderRelatorios(){
     <div><b class="${saldoContas>=0?"money-in":"money-out"}">${money(saldoContas)}</b><span>Saldo em contas</span></div>
   </div>`}
   <div class="tabs" style="margin:16px 16px 0">
-    ${[["semanal","📅 Relatório semanal"],["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"],["receberpagar","💵 A receber / a pagar"],["todasobras","🗂️ Todas as obras"],["carros","🚐 Gasto por carro"],["categorias","🧾 Onde foi o dinheiro"],["comparar","⚖️ Comparar meses"],["fluxo","🌊 Fluxo 30 dias"],["vermelho","🔴 Obras no vermelho"],["transferencias","⇄ Transferências"]]
+    ${[["semanal","📅 Relatório semanal"],["competencia","📈 Receita × custo"],["obras","🏠 Lucro por obra"],["pessoas","👷 Custo por pessoa"],["vencimentos","⏳ Vencimentos em aberto"],["receberpagar","💵 A receber / a pagar"],["todasobras","🗂️ Todas as obras"],["carros","🚐 Gasto por carro"],["material","🧱 Material por obra"],["categorias","🧾 Onde foi o dinheiro"],["comparar","⚖️ Comparar meses"],["fluxo","🌊 Fluxo 30 dias"],["vermelho","🔴 Obras no vermelho"],["transferencias","⇄ Transferências"]]
       .map(([v,r])=>`<button class="tab ${relatorioAtivo===v?"active":""}" type="button" onclick="relatorioAtivo='${v}';renderRelatorios()">${r}</button>`).join("")}
     <button class="tab" type="button" onclick="${relatorioAtivo==="semanal"?"exportarRelatorioSemanalExcel()":"exportarRelatorioExcel()"}">⬇️ Exportar Excel</button>
     <button class="tab" type="button" onclick="exportarPlanilhaLancamentos()">📋 Exportar igual planilha Lançamentos</button>
@@ -3436,7 +3549,7 @@ function renderRelatorios(){
       :'<p class="hint">Nenhuma obra no vermelho. 🎉</p>'}</div>`;})():""}
   ${relatorioAtivo==="transferencias"?(()=>{
     const lista=(data.lancamentos||[]).filter(ehTransferencia)
-      .sort((a,b)=>b.data.localeCompare(a.data));
+      .sort(ordemCronologicaAsc("data"));
     const ent=lista.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
     const sai=lista.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
     return `<div class="relatorio" style="margin:14px 16px 16px">
@@ -3445,8 +3558,9 @@ function renderRelatorios(){
     <p>⬆️ Entradas de transferência ${money(ent)} · ⬇️ Saídas de transferência ${money(sai)} · ${lista.length} registro(s)</p>
     ${lista.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-      <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small></div>
+      <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small>${infoBaixaHtml(l)}</div>
       <strong>${money(l.valor)}</strong>
+      ${botaoVerArquivo(l)}
       <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button></div>`).join("")
       ||'<p class="hint">Nenhuma transferência lançada.</p>'}
     ${(data.transferencias_contas||[]).length?`<p style="font-size:15px;margin-top:16px"><strong>⇄ Transferências entre contas (Cash Flow)</strong></p>
@@ -3483,7 +3597,7 @@ function renderRelatorios(){
       const prioridade=prioridadeSub(l)&&(prioridadeSub(l).integral||prioridadeSub(l).liberado>0.004);
       return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <div style="flex:1;min-width:240px"><strong>${prioridade?"⭐ PRIORIDADE · ":""}${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · vence ${fmt(l.data_vencimento||l.data)}${l.competencia?" · competência "+esc(l.competencia):""}</small>${seloPrioridadeSub(l)}</div>
+      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · vence ${fmt(l.data_vencimento||l.data)}${l.competencia?" · competência "+esc(l.competencia):""}</small>${infoBaixaHtml(l)}${seloPrioridadeSub(l)}</div>
       <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`;
     }).join(""):'<p class="hint">Nada em aberto. 🎉</p>'}
   </div>`:""}
@@ -3556,7 +3670,7 @@ function renderRelatorios(){
     <div class="rel-rolagem">
     ${filtrados.length?filtrados.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · ${esc(nomeDe(l))} · vence ${fmt(l.data_vencimento||l.data)}</small>${seloPrioridadeSub(l)}</div>
+      <small style="display:block">${esc(nomeObra(obra(l.obra_id)))} · ${esc(nomeDe(l))} · vence ${fmt(l.data_vencimento||l.data)}</small>${infoBaixaHtml(l)}${seloPrioridadeSub(l)}</div>
       <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`).join("")
       :'<p class="hint">Nada em aberto com esses filtros.</p>'}
     </div>
@@ -3589,7 +3703,7 @@ function renderRelatorios(){
             ${[...ls].sort((a,b)=>String(a.data).localeCompare(String(b.data))).map(l=>`
             <div style="display:flex;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)">
               <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-              <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))}</small></div>
+              <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))}</small>${infoBaixaHtml(l)}</div>
               <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong></div>`).join("")}
             <div style="display:flex;gap:10px;padding:8px 0;border-top:2px solid var(--line)">
               <strong style="flex:1">Total gasto com ${esc(carro)}</strong><strong>${money(total)}</strong></div>
@@ -3597,6 +3711,29 @@ function renderRelatorios(){
         </div>`;
       }).join(""):'<p class="hint">Nenhum lançamento com carro neste período.</p>'}
   </div>`;})():""}
+  ${relatorioAtivo==="material"?(()=>{
+    const linhas=data.obras.filter(o=>!isOverhead(o))
+      .map(o=>({o,...materialObra(o)}))
+      .filter(x=>x.material>0.004)
+      .sort((a,b)=>((STATUS_ORDEM[a.o.status]??9)-(STATUS_ORDEM[b.o.status]??9))
+        ||a.o.nome.localeCompare(b.o.nome));
+    const totMaterial=linhas.reduce((t,x)=>t+x.material,0);
+    const totSaldo=linhas.reduce((t,x)=>t+x.saldo,0);
+    return `<div class="relatorio" style="margin:14px 16px 16px">
+    <p style="font-size:15px"><strong>🧱 Material por obra</strong>
+    <span class="hint">(saldo = material comprado × parte da obra ainda não recebida; ex.: material US$ 1.000, obra recebida 50% → saldo US$ 500)</span></p>
+    <div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px;padding:7px 0;font-weight:800">
+      <span>Obra</span><span>Material total</span><span>Obra recebida</span><span>Saldo de material</span></div>
+    ${linhas.length?linhas.map(x=>`<div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line)">
+      <span><a href="#" onclick="openObraReport('${x.o.id}');return false"><strong>${esc(nomeObra(x.o))}</strong></a>
+      <span class="status ${esc(x.o.status)}">${esc(STATUS[x.o.status]||x.o.status)}</span></span>
+      <span>${money(x.material)}</span>
+      <span>${(x.pctRecebido*100).toFixed(1).replace(".",",")}% (${money(x.fin.recebido)} de ${money(x.fin.totalReceber)})</span>
+      <strong>${money(x.saldo)}</strong></div>`).join("")
+      :'<p class="hint">Nenhum lançamento de material em obras.</p>'}
+    <div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px;padding:7px 0;border-top:2px solid var(--line);font-weight:800">
+      <span>Total</span><span>${money(totMaterial)}</span><span></span><span>${money(totSaldo)}</span></div>
+    </div>`;})():""}
   ${relatorioAtivo==="todasobras"?(()=>{
     const obrasOrdenadas=[...data.obras].sort((a,b)=>
       (isOverhead(a)-isOverhead(b))||
@@ -3606,12 +3743,28 @@ function renderRelatorios(){
       <span>${rotulo}</span><span>${vals[0]}</span><span>${vals[1]}</span><span>${vals[2]}</span></div>`;
     const cabecalho=linha("<strong>Obra / Tipo / Data do lançamento / Categoria</strong>",
       ["<strong>Valores (entrada e saída)</strong>","<strong>Totais recebidos e pagos</strong>","<strong>Totais a receber e a pagar</strong>"],false,true);
+    const obrasVisiveis=obrasFiltroRel.size
+      ? obrasOrdenadas.filter(o=>obrasFiltroRel.has(o.id)) : obrasOrdenadas;
     return `<div class="relatorio" style="margin:14px 16px 16px">
     <p style="font-size:15px"><strong>🗂️ Todas as obras</strong>
     <span class="hint">(em andamento, planejada, concluída, pausada, cancelada · clique no + para abrir)</span></p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
+      <div class="field" style="margin:0;min-width:260px"><label>Selecionar obras (uma ou várias)</label>
+        <select onchange="adicionarObraFiltroRel(this.value)">
+          <option value="">Escolha uma obra para adicionar ao filtro…</option>
+          ${obrasOrdenadas.filter(o=>!obrasFiltroRel.has(o.id))
+            .map(o=>`<option value="${o.id}">${esc(nomeObra(o))} (${esc(STATUS[o.status]||o.status)})</option>`).join("")}
+        </select></div>
+      ${obrasFiltroRel.size?`<button class="btn" type="button" title="Limpar filtro e mostrar todas as obras" onclick="limparFiltroObrasRel()">✕ Mostrar todas</button>`:""}
+      <button class="btn" type="button" onclick="exportarObrasSelecionadas()">⬇️ Exportar ${obrasFiltroRel.size?"obras selecionadas":"todas as obras"}</button>
+    </div>
+    ${obrasFiltroRel.size?`<p style="margin:0 0 10px">${[...obrasFiltroRel].map(id=>
+      `<span class="status" style="margin-right:6px">${esc(nomeObra(obra(id)))}
+       <button type="button" class="linklike" title="Tirar esta obra do filtro" onclick="removerObraFiltroRel('${id}')">✕</button></span>`).join("")}
+      <span class="hint">mostrando ${obrasVisiveis.length} de ${obrasOrdenadas.length} obra(s)</span></p>`:""}
     ${cabecalho}
     <div class="rel-rolagem">
-    ${obrasOrdenadas.map(o=>{
+    ${obrasVisiveis.map(o=>{
       const ls=lancs.filter(l=>l.obra_id===o.id)
         .sort((a,b)=>a.tipo.localeCompare(b.tipo)||a.data.localeCompare(b.data));
       const soma=(fn)=>ls.filter(fn).reduce((t,l)=>t+Number(l.valor||0),0);
@@ -3633,7 +3786,7 @@ function renderRelatorios(){
           html+=linha(`&nbsp;&nbsp;&nbsp;${tipo==="entrada"?"Entrada":"Saída"}`,
             [money(soma(l=>l.tipo===tipo)),money(baixado(l=>l.tipo===tipo)),money(abertoSoma(l=>l.tipo===tipo))],false);
           for(const l of doTipo){
-            html+=linha(`&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;${fmt(l.data)} · ${esc(l.categoria)}${l.descricao?" — "+esc(l.descricao):""}`,
+            html+=linha(`&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;${fmt(l.data)} · ${esc(l.categoria)}${l.descricao?" — "+esc(l.descricao):""}${infoBaixaHtml(l)}`,
               [money(l.valor),money(l.valor_baixado||0),money(valorAberto(l))],false);
           }
         }
@@ -3688,7 +3841,7 @@ function renderMovimentacao(){
       if(!st) return true;
       const bx=Number(l.valor_baixado||0),v=Number(l.valor||0);
       return st==="aberto"?bx<=0.004:st==="parcial"?(bx>0.004&&bx<v-0.004):bx>=v-0.004&&v>0; })
-    .sort(ordemCronologicaDesc("data"));
+    .sort(ordemCronologicaAsc("data"));
   const entradas=todos.filter(l=>l.tipo==="entrada").length;
   const saidas=todos.filter(l=>l.tipo==="saida").length;
   const somaEntradas=todos.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
@@ -3739,9 +3892,10 @@ function renderMovimentacao(){
       return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
         <div style="flex:1;min-width:220px">
           <strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria||"")}</strong> · ${esc(l.descricao||"")}
-          <div class="person-meta">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id))||"")} · ${situacao}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}</div>
+          <div class="person-meta">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id))||"")} · ${situacao}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}</div>${infoBaixaHtml(l)}
         </div>
         <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(v)}</strong>
+        ${botaoVerArquivo(l)}
         <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
         <button class="btn small danger" type="button" onclick="deleteLancamento('${l.id}')">Excluir</button>
       </div>`;}).join("")
@@ -4214,7 +4368,8 @@ function openObraForm(id=null,hooks=null){
       <input id="f_cor" name="cor" type="color" value="${esc(o.cor||COLORS[0])}" style="height:44px;padding:4px"></div>
     <div class="field"><label for="f_valor">Valor da obra (US$)</label>
       <input id="f_valor" name="valor" type="number" min="0" step="0.01" inputmode="decimal"
-        value="${Number(o.valor)>0?Number(o.valor):""}" placeholder="0.00"></div>
+        value="${Number(o.valor)>0?Number(o.valor):""}" placeholder="0.00">
+      <span class="hint">Ao salvar com valor, nasce o lançamento de entrada (Receita do Trabalho) na competência do mês de início da obra. Material comprado antes entra na competência do mês da compra.</span></div>
     <div class="field"><label for="f_fechador_id">Quem fechou a obra</label>
       <select id="f_fechador_id" name="fechador_id">
         <option value="">Ninguém informado</option>
@@ -4285,6 +4440,8 @@ function openObraForm(id=null,hooks=null){
           ? (Number(String(v.valor_subcontratado||"0").replace(",","."))||0) : 0;
       }
       const saved=await persist("obras",recObra);
+      try{ await sincronizarReceitaObra(saved); }
+      catch(err){ console.error("Receita automática da obra:",err); }
       render();
       if(hooks?.onSaved){ hooks.onSaved(saved); notice(`Obra <strong>${esc(saved.nome)}</strong> criada e já selecionada.`,"ok"); }
       else { closeModal(); notice("Obra salva.","ok"); }
