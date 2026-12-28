@@ -576,7 +576,7 @@ function obraFinanceiro(o){
   const entradas=lancs.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
   const saidas=lancs.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
   const valorObra=Number(o.valor||0), extra=Number(o.valor_extra||0);
-  const totalReceber=valorObra>0 ? valorObra+extra : entradas;
+  const totalReceber=valorObra>0 ? valorObra : entradas;
   const valorSub=Number(o.valor_subcontratado||0);
   const pagoSub=o.subcontratado_id
     ? lancs.filter(l=>l.tipo==="saida" && l.subcontratado_id===o.subcontratado_id)
@@ -4272,7 +4272,7 @@ async function openMovimentacaoForm(id=null){
       let ehExtra=!!atual?.valor_extra && atual?.obra_id===v.obra_id && tipo==="entrada";
       if(tipo==="entrada" && valorLanc>0 && obraAlvo && !isOverhead(obraAlvo)
          && Number(obraAlvo.valor||0)>0 && !ehExtra){
-        ehExtra=confirm(`Esta entrada de ${money(valorLanc)} é um VALOR EXTRA da obra "${obraAlvo.nome}"?\n\nOK = sim, aumenta o total a receber pela obra.\nCancelar = não, é recebimento do valor já combinado (baixa do que falta receber).`);
+        ehExtra=confirm(`Esta entrada de ${money(valorLanc)} é um VALOR EXTRA da obra "${obraAlvo.nome}"?\n\nOK = sim, o valor da obra na janela Obras aumenta esse valor.\nCancelar = não, é recebimento do valor já combinado (baixa do que falta receber).`);
       }
       if(tipo!=="entrada") ehExtra=false;
       const rec={id:lancamentoId,obra_id:v.obra_id,tipo,categoria,
@@ -4327,7 +4327,9 @@ async function openMovimentacaoForm(id=null){
         for(const [obraId,delta] of ajustes){
           if(!delta) continue;
           const alvo=obra(obraId); if(!alvo) continue;
-          await persist("obras",{...alvo,valor_extra:Math.max(0,Number(alvo.valor_extra||0)+delta)});
+          // Extra confirmado aumenta o VALOR da obra na janela Obras.
+          await persist("obras",{...alvo,valor:Math.max(0,Number(alvo.valor||0)+delta),
+            valor_extra:Math.max(0,Number(alvo.valor_extra||0)+delta)});
         }
       }
       // Arquivo antigo sai do banco quando é trocado ou removido.
@@ -4386,6 +4388,7 @@ async function deleteLancamento(id){
     if(l.valor_extra && !migrationPendingPacote){
       const alvo=obra(l.obra_id);
       if(alvo) await persist("obras",{...alvo,
+        valor:Math.max(0,Number(alvo.valor||0)-Number(l.valor||0)),
         valor_extra:Math.max(0,Number(alvo.valor_extra||0)-Number(l.valor||0))});
     }
     let arquivoMsg="";
