@@ -2686,12 +2686,12 @@ async function desfazerBaixa(id){
 function openTransferForm(){
   const contas=(data.contas_bancarias||[]).filter(c=>c.ativo!==false);
   if(contas.length<2){ alert("Cadastre pelo menos duas contas para transferir."); return; }
-  const opts=contas.map(c=>`<option value="${c.id}">${esc(c.nome)}${c.banco?" — "+esc(c.banco):""}</option>`).join("");
+  const opts='<option value="">Selecione a conta</option>'+contas.map(c=>`<option value="${c.id}">${esc(c.nome)}${c.banco?" — "+esc(c.banco):""}</option>`).join("");
   openModal(`<h2>Transferir entre contas</h2>
   <p class="sub">A transferência só move o saldo entre contas — não é receita nem despesa e não entra no relatório.</p>
   <form id="transferForm"><div class="form">
-    <div class="field"><label>De *</label><select name="conta_origem_id" required>${opts}</select></div>
-    <div class="field"><label>Para *</label><select name="conta_destino_id" required>${opts}</select></div>
+    <div class="field"><label>De *</label><select name="conta_origem_id" class="conta-baixa-select" required>${opts}</select></div>
+    <div class="field"><label>Para *</label><select name="conta_destino_id" class="conta-baixa-select" required>${opts}</select></div>
     ${field("Valor (US$) *","valor","","number","required min=0.01 step=0.01")}
     ${field("Data *","data",iso(new Date()),"date","required")}
     <div class="field full"><label>Motivo</label><input name="descricao" placeholder="Ex.: cobrir a folha de terça"></div>
@@ -2700,6 +2700,7 @@ function openTransferForm(){
     <button class="btn primary" type="submit">⇄ Transferir</button></div></form>`);
   $("#transferForm").onsubmit=async e=>{
     e.preventDefault(); const v=formData(e.target);
+    if(!v.conta_origem_id || !v.conta_destino_id){ alert("Escolha as contas De e Para da transferência."); return; }
     if(v.conta_origem_id===v.conta_destino_id){ alert("Escolha duas contas diferentes."); return; }
     try{
       await persist("transferencias_contas",{id:uid(),conta_origem_id:v.conta_origem_id,
