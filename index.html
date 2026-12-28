@@ -285,6 +285,7 @@
           <option value="registro">📌 Só registro</option>
         </select>
         <input type="search" id="searchContatos" placeholder="Buscar nome, função ou telefone…">
+        <button class="btn" type="button" onclick="openJuntarDuplicadas()">🔀 Juntar duplicadas</button>
         <button class="btn primary" id="newContatoBtn" type="button">+ Novo contato</button>
       </div>
       <div id="contatosList"></div>
@@ -788,7 +789,7 @@ function bindEvents(){
 function focoBuscaAtual(id){
   const campo=document.getElementById(id);
   if(!campo||document.activeElement!==campo) return null;
-  return {inicio:campo.selectionStart,fim:campo.selectionEnd};
+  return {id,inicio:campo.selectionStart,fim:campo.selectionEnd};
 }
 function restaurarFocoBusca(id,foco){
   const campo=document.getElementById(id); if(!campo||!foco) return;
@@ -1268,6 +1269,64 @@ function renderContatos(){
   el.innerHTML=cartoes.length?`<div class="grid">${cartoes.join("")}</div>`
     :`<div class="empty"><h3>Nenhum contato aqui</h3><p>Cadastre equipe, subcontratados e quem é só registro para os lembretes.</p>
       <button class="btn primary" onclick="openNovoContato()">+ Novo contato</button></div>`;
+}
+
+/* Pessoas/subcontratados duplicados: nome curto x nome completo
+   (ex.: Wallace x Wallace Teixeira). Fusao com confirmacao. */
+function paresDuplicados(lista){
+  const norm=n=>semAcento(n).trim().replace(/\s+/g," ");
+  const pares=[];
+  const usados=new Set();
+  const ordenada=[...lista].sort((a,b)=>norm(b.nome).length-norm(a.nome).length);
+  for(const maior of ordenada){
+    if(usados.has(maior.id)) continue;
+    for(const menor of ordenada){
+      if(menor.id===maior.id||usados.has(menor.id)) continue;
+      const a=norm(menor.nome),b=norm(maior.nome);
+      if(a&&b.startsWith(a+" ")){ pares.push({fica:maior,sai:menor}); usados.add(menor.id); usados.add(maior.id); break; }
+    }
+  }
+  return pares;
+}
+function openJuntarDuplicadas(){
+  const paresP=paresDuplicados(data.pessoas||[]);
+  const paresS=paresDuplicados(data.subcontratados||[]);
+  const linha=(par,tipo)=>`<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
+    <div style="flex:1;min-width:240px"><strong>${esc(par.sai.nome)}</strong> → juntar em <strong>${esc(par.fica.nome)}</strong>
+    <small style="display:block">${tipo} · encaixes, lançamentos e bloqueios passam para ${esc(par.fica.nome)}; telefone/e-mail preenchidos são mantidos.</small></div>
+    <button class="btn small primary" type="button" onclick="juntarDuplicada('${tipo==="Subcontratado"?"subcontratados":"pessoas"}','${par.fica.id}','${par.sai.id}')">Juntar</button></div>`;
+  openModal(`<h2>🔀 Juntar duplicadas</h2>
+  <p class="sub">Mesma pessoa cadastrada com nome curto e nome completo. Confira cada par antes de juntar — homônimos diferentes não devem ser juntados.</p>
+  ${paresP.map(par=>linha(par,"Pessoa")).join("")}
+  ${paresS.map(par=>linha(par,"Subcontratado")).join("")}
+  ${!paresP.length&&!paresS.length?'<p class="hint">Nenhuma duplicidade de nome curto × nome completo encontrada. 🎉</p>':""}
+  <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
+}
+async function juntarDuplicada(tabela,ficaId,saiId){
+  const lista=data[tabela]||[];
+  const fica=lista.find(x=>x.id===ficaId), sai=lista.find(x=>x.id===saiId);
+  if(!fica||!sai) return;
+  if(!confirm(`Juntar "${sai.nome}" em "${fica.nome}"?\n\nEncaixes, lançamentos e bloqueios de ${sai.nome} passam para ${fica.nome} e o cadastro duplicado some.`)) return;
+  const chave=tabela==="pessoas"?"pessoa_id":"subcontratado_id";
+  try{
+    for(const t of ["alocacoes","lancamentos","bloqueios","lembretes"]){
+      for(const r of (data[t]||[]).filter(x=>x[chave]===saiId))
+        await persist(t,{...r,[chave]:ficaId});
+    }
+    if(tabela==="subcontratados")
+      for(const o of (data.obras||[]).filter(x=>x.subcontratado_id===saiId))
+        await persist("obras",{...o,subcontratado_id:ficaId});
+    const mesclado={...fica};
+    for(const campo of ["telefone","email_ponto","documento","descricao","funcao","data_inicio"])
+      if(!mesclado[campo]&&sai[campo]) mesclado[campo]=sai[campo];
+    if(sai.precisa_ponto) mesclado.precisa_ponto=true;
+    if(sai.no_grupo_whatsapp) mesclado.no_grupo_whatsapp=true;
+    if(fica.ativo===false&&sai.ativo!==false) mesclado.ativo=true;
+    await persist(tabela,mesclado);
+    await removeRecord(tabela,saiId);
+    notice(`✔ "${sai.nome}" juntado em "${fica.nome}".`,"ok");
+    render(); openJuntarDuplicadas();
+  }catch(err){ alert("Erro ao juntar: "+(err.message||err)); }
 }
 function openNovoContato(){
   openModal(`<h2>Novo contato</h2><p class="sub">Quem é essa pessoa?</p>
@@ -2731,7 +2790,7 @@ function ordemVencimentoAsc(a,b){
 }
 function renderCashFlow(){
   const el=$("#cashflowList"); if(!el) return;
-  const focoBusca=focoBuscaAtual("cashBuscaInput");
+  const focoBusca=focoBuscaAtual("cashBuscaInput")||focoBuscaAtual("cashBuscaBaixasInput");
   if(supabaseClient && currentUser && migrationPendingCash){
     el.innerHTML=`<div class="empty"><h3>Falta ativar a Conta Cash Flow no banco</h3>
       <p>Rode o arquivo <code>supabase/atualizacao-cashflow-e-relatorios.sql</code>
@@ -2800,17 +2859,35 @@ function renderCashFlow(){
     </div>`).join(""):'<p class="hint">Nada em aberto. 🎉</p>'}
   </div>
   <div class="relatorio" style="margin:14px 16px 16px">
-    <p style="font-size:15px"><strong>✔ Baixas recentes</strong></p>
-    ${[...(data.baixas||[])].sort(ordemCronologicaDesc("data_baixa")).slice(0,30).map(b=>{
+    <p style="font-size:15px"><strong>✔ Baixas realizadas</strong>
+    <span class="hint">(busque por nome, valor, data, conta ou obra para achar e estornar qualquer baixa)</span></p>
+    <div class="field" style="margin:0 0 10px;max-width:480px"><label>Buscar baixa realizada</label>
+      <input type="search" id="cashBuscaBaixasInput" value="${esc(cashBuscaBaixas)}"
+        placeholder="Ex.: Renan, 300, 22/12, Cash…"
+        oninput="cashBuscaBaixas=this.value;clearTimeout(window._cfbT);window._cfbT=setTimeout(renderCashFlow,400)"></div>
+    ${(()=>{const q=semAcento(cashBuscaBaixas.trim());
+      const todas=[...(data.baixas||[])].sort(ordemCronologicaDesc("data_baixa"));
+      const achadas=!q?todas.slice(0,30):todas.filter(b=>{
+        const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
+        const c=(data.contas_bancarias||[]).find(x=>x.id===b.conta_id);
+        const texto=semAcento([l?.categoria,l?.descricao,l?nomeObra(obra(l.obra_id)):"",
+          l?nomePessoaRel(l):"",c?.nome,b.data_baixa,fmt(b.data_baixa),
+          String(b.valor),money(b.valor)].join(" "));
+        const num=q.replace(/[^0-9.,]/g,"").replace(",",".");
+        return texto.includes(q)||(num&&Math.abs(Number(b.valor||0)-Number(num))<0.005);
+      });
+      return (q?`<p class="hint">${achadas.length} baixa(s) encontrada(s) para “${esc(cashBuscaBaixas)}”.</p>`:"")
+        +(achadas.length?achadas.map(b=>{
       const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
       const c=(data.contas_bancarias||[]).find(x=>x.id===b.conta_id);
       return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
         <div style="flex:1;min-width:220px"><strong>${l?(l.tipo==="entrada"?"⬆️":"⬇️")+" "+esc(l.categoria):"lançamento removido"}</strong>${l&&l.descricao?" — "+esc(l.descricao):""}
-        <small style="display:block">baixado em ${fmt(b.data_baixa)} na conta ${esc(c?c.nome:"—")}${b.criado_por_email?" por "+esc(b.criado_por_email):""}</small></div>
+        <small style="display:block">baixado em ${fmt(b.data_baixa)} na conta ${esc(c?c.nome:"—")}${l?" · "+esc(nomeObra(obra(l.obra_id)))+" · "+esc(nomePessoaRel(l)):""}${b.criado_por_email?" por "+esc(b.criado_por_email):""}</small></div>
         <strong>${money(b.valor)}</strong>
         <button class="btn small" type="button" onclick="openTrocarContaBaixa('${b.id}')">Trocar de conta</button>
-        <button class="btn small danger" type="button" onclick="desfazerBaixa('${b.id}')">Desfazer baixa</button>
-      </div>`;}).join("")||'<p class="hint">Nenhuma baixa ainda.</p>'}
+        <button class="btn small danger" type="button" onclick="desfazerBaixa('${b.id}')">Estornar baixa</button>
+      </div>`;}).join(""):'<p class="hint">Nenhuma baixa encontrada com essa busca.</p>');
+    })()}
     ${(data.transferencias_contas||[]).length?`<p style="font-size:15px;margin-top:16px"><strong>⇄ Transferências</strong> <span class="hint">(não entram no relatório: não são receita nem despesa)</span></p>
     ${[...(data.transferencias_contas||[])].sort(ordemCronologicaDesc("data")).slice(0,20).map(t=>{
       const o=(data.contas_bancarias||[]).find(x=>x.id===t.conta_origem_id);
@@ -2818,7 +2895,7 @@ function renderCashFlow(){
       return `<div style="padding:8px 0;border-top:1px solid var(--line)"><strong>${money(t.valor)}</strong> de ${esc(o?o.nome:"—")} para ${esc(d?d.nome:"—")} em ${fmt(t.data)}${t.descricao?" — "+esc(t.descricao):""}</div>`;
     }).join("")}`:""}
   </div>`;
-  restaurarFocoBusca("cashBuscaInput",focoBusca);
+  restaurarFocoBusca(focoBusca?.id||"cashBuscaInput",focoBusca);
 }
 function openContaForm(id){
   const c=id?(data.contas_bancarias||[]).find(x=>x.id===id):null;
@@ -2995,7 +3072,7 @@ let relatorioAtivo="todasobras";
 let relSemanal={inicio:iso(startOfWeek(new Date())),agrupar:"pessoas",abertos:new Set()};
 let carrosAbertos=new Set();
 let obraReportBusca="";
-let cashBusca="",cashTipo="",cashPeriodo="";
+let cashBusca="",cashTipo="",cashPeriodo="",cashBuscaBaixas="";
 function textoLancamento(l){
   return [l.categoria,l.descricao,obra(l.obra_id)?.nome,
     l.pessoa_id?pessoa(l.pessoa_id)?.nome:"",l.subcontratado_id?subcontratado(l.subcontratado_id)?.nome:"",
@@ -3079,33 +3156,55 @@ async function duplicarLancamento(id){
     notice("✔ Lançamento duplicado para hoje, em aberto.","ok"); render();
   }catch(err){ alert("Erro ao duplicar: "+(err.message||err)); }
 }
-function openOcorrencias(){
-  const porDia=new Map();
-  for(const l of (data.lancamentos||[])){
-    if(!porDia.has(l.data)) porDia.set(l.data,{lancados:[],baixados:[]});
-    porDia.get(l.data).lancados.push(l);
+let ocorrenciasDia="";
+function openOcorrencias(dia){
+  ocorrenciasDia=dia||ocorrenciasDia||iso(new Date());
+  const diaSel=ocorrenciasDia;
+  const eventos=[];
+  const noDia=ts=>String(ts||"").slice(0,10)===diaSel;
+  for(const h of (historico||[])){
+    if(!noDia(h.created_at)) continue;
+    const dados=h.dados_novos||h.dados_anteriores||{};
+    const ACAO={insert:"➕ criou",update:"✏️ alterou",delete:"🗑️ excluiu"};
+    const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"encaixe",equipe_membros:"acesso da equipe",bloqueios:"bloqueio de dia",lancamentos:"lançamento",categorias_financeiras:"categoria",subcontratados:"subcontratado",baixas:"baixa",contas_bancarias:"conta",lembretes:"lembrete",contatos:"contato"};
+    const nome=h.tabela==="lancamentos"
+      ? `${dados.tipo==="entrada"?"⬆️ Entrada":"⬇️ Saída"} · ${dados.categoria||""}${Number(dados.valor)>0?" · "+money(dados.valor):""}${dados.descricao?" · "+dados.descricao:""}`
+      : (dados.nome||dados.member_email||dados.motivo||dados.texto||"");
+    eventos.push({quando:h.created_at,texto:`${ACAO[h.acao]||h.acao} ${TABELA[h.tabela]||h.tabela}${nome?" — "+nome:""}`,
+      quem:h.usuario_email||"",lancId:h.tabela==="lancamentos"&&h.acao!=="delete"?dados.id:null});
   }
   for(const b of (data.baixas||[])){
-    if(!porDia.has(b.data_baixa)) porDia.set(b.data_baixa,{lancados:[],baixados:[]});
-    porDia.get(b.data_baixa).baixados.push(b);
+    if(!noDia(b.created_at||b.data_baixa)&&b.data_baixa!==diaSel) continue;
+    const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
+    const c=(data.contas_bancarias||[]).find(x=>x.id===b.conta_id);
+    eventos.push({quando:b.created_at||b.data_baixa,baixaId:b.id,
+      texto:`✔ Baixa de ${money(b.valor)}${l?" · "+l.categoria+(l.descricao?" — "+l.descricao:""):""} · conta ${c?c.nome:"—"} · data da baixa ${fmt(b.data_baixa)}${l?" · "+nomeObra(obra(l.obra_id))+" · "+nomePessoaRel(l):""}`,
+      quem:b.criado_por_email||""});
   }
-  const dias=[...porDia.keys()].sort().slice(-60);
-  const linha=(rotulo,ls,valorFn)=>ls.length?`<div style="display:grid;grid-template-columns:1fr 130px 130px 130px;gap:8px;padding:6px 0;border-top:1px solid var(--line)">
-    <span>${rotulo}</span><strong>${money(ls.reduce((t,l)=>t+Number(l.valor||0),0))}</strong>
-    <strong>${money(ls.reduce((t,l)=>t+valorFn(l),0))}</strong>
-    <strong>${money(ls.reduce((t,l)=>t+Math.max(0,Number(l.valor||0)-valorFn(l)),0))}</strong></div>`:"";
-  openModal(`<h2>🗓️ Ocorrências por dia</h2>
-  <p class="sub">O que foi lançado e baixado em cada dia. Colunas: <strong>valor total · recebido/pago · a receber/a pagar</strong>.</p>
-  <div style="display:grid;grid-template-columns:1fr 130px 130px 130px;gap:8px;font-weight:700">
-    <span>Dia / tipo</span><span>Valor total</span><span>Recebido/pago</span><span>A receber/pagar</span></div>
-  ${dias.map(dia=>{
-    const {lancados,baixados}=porDia.get(dia);
-    const ent=lancados.filter(l=>l.tipo==="entrada"),sai=lancados.filter(l=>l.tipo==="saida");
-    const baixadoDia=baixados.reduce((t,b)=>t+Number(b.valor||0),0);
-    return `<h3 style="margin:14px 0 4px">${fmt(dia)} <span class="hint">(${lancados.length} lançado(s) · ${baixados.length} baixa(s) de ${money(baixadoDia)})</span></h3>
-    ${linha("⬆️ Entradas lançadas",ent,l=>Number(l.valor_baixado||0))}
-    ${linha("⬇️ Saídas lançadas",sai,l=>Number(l.valor_baixado||0))}`;
-  }).join("")||'<p class="hint">Nada ainda.</p>'}
+  for(const l of (data.lancamentos||[])){
+    if(noDia(l.created_at)&&!(historico||[]).some(h=>noDia(h.created_at)&&h.tabela==="lancamentos"&&(h.dados_novos||{}).id===l.id))
+      eventos.push({quando:l.created_at,lancId:l.id,
+        texto:`➕ Lançamento novo · ${l.tipo==="entrada"?"⬆️ Entrada":"⬇️ Saída"} · ${l.categoria} · ${money(l.valor)}${l.descricao?" · "+l.descricao:""} · ${nomeObra(obra(l.obra_id))}`});
+  }
+  eventos.sort((a,b)=>String(a.quando).localeCompare(String(b.quando)));
+  const fmtHora=q=>{const d=new Date(q);return isNaN(d)?"":d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});};
+  const ontem=addDaysIso(iso(new Date()),-1), hoje=iso(new Date());
+  openModal(`<h2>🗓️ Ocorrências do dia — ${fmt(diaSel)}</h2>
+  <p class="sub">Tudo que aconteceu neste dia, do mais velho para o mais novo: lançamentos novos, alterações, baixas, exclusões, encaixes e bloqueios.</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:10px">
+    <button class="btn small ${diaSel===hoje?"primary":""}" type="button" onclick="openOcorrencias('${hoje}')">Hoje</button>
+    <button class="btn small ${diaSel===ontem?"primary":""}" type="button" onclick="openOcorrencias('${ontem}')">Ontem</button>
+    <div class="field" style="margin:0"><label>Outro dia</label>
+      <input type="date" value="${diaSel}" onchange="openOcorrencias(this.value)"></div>
+  </div>
+  ${eventos.length?eventos.map(ev=>`<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
+    <span style="min-width:52px;color:var(--muted)">${fmtHora(ev.quando)}</span>
+    <div style="flex:1;min-width:240px"><strong>${esc(ev.texto)}</strong>
+    ${ev.quem?`<small style="display:block">por ${esc(ev.quem)}</small>`:""}</div>
+    ${ev.lancId?`<button class="btn small" type="button" onclick="openMovimentacaoForm('${ev.lancId}')">Editar</button>
+    <button class="btn small danger" type="button" onclick="deleteLancamento('${ev.lancId}').then(()=>openOcorrencias('${diaSel}'))">Excluir</button>`:""}
+    ${ev.baixaId?`<button class="btn small danger" type="button" onclick="desfazerBaixa('${ev.baixaId}').then(()=>openOcorrencias('${diaSel}'))">Estornar baixa</button>`:""}
+  </div>`).join(""):'<p class="hint">Nada aconteceu neste dia.</p>'}
   <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
 }
 function nomeCarro(c){ return String(c||"").replace(/^\d+\s*-\s*/,"").trim(); }
@@ -4012,14 +4111,17 @@ function renderRelatorios(){
     const mapa=new Map();
     for(const l of lancs){
       const chave=chaveDe(l);
+      // Grupo vazio nao aparece: sem pessoa/sub, sem carro, sem categoria.
+      if(!chave||chave==="—"||chave==="Sem carro"||chave==="Sem categoria") continue;
       if(!mapa.has(chave)) mapa.set(chave,[]);
       mapa.get(chave).push(l);
     }
     const grupos=[...mapa.entries()].map(([nome,ls])=>({nome,ls,
       entradas:ls.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0),
       saidas:ls.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0)}))
-      .sort((a,b)=>(b.entradas+b.saidas)-(a.entradas+a.saidas));
-    const maximo=Math.max(0,...grupos.map(g=>g.entradas+g.saidas));
+      .filter(g=>g.ls.length&&(g.entradas>0||g.saidas>0))
+      .sort((a,b)=>Math.max(b.entradas,b.saidas)-Math.max(a.entradas,a.saidas));
+    const maximo=Math.max(0,...grupos.flatMap(g=>[g.entradas,g.saidas]));
     return `<div class="relatorio" style="margin:14px 16px 16px">
     <p style="font-size:15px"><strong>🧩 Agrupado</strong>
     <span class="hint">(custo por pessoa, gasto por carro, onde foi o dinheiro e lucro por obra moram aqui — troque o agrupamento)</span></p>
@@ -4033,12 +4135,16 @@ function renderRelatorios(){
       const chave="agr:"+relAgrupadoPor+":"+g.nome, aberta=relAbertos.has(chave);
       const resultado=g.entradas-g.saidas;
       return `<div style="border-top:1px solid var(--line);padding:8px 0">
-      ${barraGrafico(g.nome,g.entradas+g.saidas,maximo,resultado>=0?"money-in":"money-out")}
+      <p style="margin:4px 0"><strong>${esc(g.nome)}</strong>
+        <span class="hint">(${g.ls.length} lançamento(s))</span></p>
+      ${relFiltro.tipo!=="saida"?barraGrafico("⬆️ Entradas",g.entradas,maximo,"money-in"):""}
+      ${relFiltro.tipo!=="entrada"?barraGrafico("⬇️ Saídas",g.saidas,maximo,"money-out"):""}
       <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
         <button class="btn small" type="button" onclick="alternarAbertoRel(this.dataset.k)" data-k="${esc(chave)}">${aberta?"−":"+"}</button>
-        <span>⬆️ ${money(g.entradas)} · ⬇️ ${money(g.saidas)} ·
-        resultado <strong class="${resultado>=0?"money-in":"money-out"}">${money(resultado)}</strong>
-        <span class="hint">(${g.ls.length} lançamento(s))</span></span></div>
+        <span>${relFiltro.tipo!=="saida"?`⬆️ entrada <strong class="money-in">${money(g.entradas)}</strong>`:""}
+        ${!relFiltro.tipo?" · ":""}
+        ${relFiltro.tipo!=="entrada"?`⬇️ saída <strong class="money-out">${money(g.saidas)}</strong>`:""}
+        ${!relFiltro.tipo?` · resultado <strong class="${resultado>=0?"money-in":"money-out"}">${money(resultado)}</strong>`:""}</span></div>
       ${aberta?[...g.ls].sort(ordemCronologicaAsc("data")).map(l=>linhaLancRel(l)).join(""):""}
       </div>`;}).join("")
       :'<p class="hint">Sem lançamentos nesses filtros.</p>'}
