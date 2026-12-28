@@ -1112,7 +1112,7 @@ function openObraReport(id){
   const lancs=(data.lancamentos||[]).filter(l=>l.obra_id===id&&!ehTransferencia(l))
     .filter(l=>buscaLancamento(l,obraReportBusca.trim().toLowerCase()))
     .filter(l=>f.tipo==="competencia" ? (!f.valor||l.competencia===f.valor) : dentro(l.data))
-    .sort((a,b)=>b.data.localeCompare(a.data));
+    .sort(ordemCronologicaDesc("data"));
   const allocs=data.alocacoes.filter(a=>a.obra_id===id && dentro(a.data_inicio))
     .sort((a,b)=>b.data_inicio.localeCompare(a.data_inicio));
   const entradas=lancs.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
@@ -2490,6 +2490,15 @@ function saldoConta(conta){
   return saldo;
 }
 function valorAberto(l){ return Math.max(0,Number(l.valor||0)-Number(l.valor_baixado||0)); }
+// Ordem cronológica pelo momento em que o registro entrou no aplicativo
+// (created_at), mais recente primeiro — não pela data escolhida no lançamento/baixa.
+function momentoRegistro(r,campoData){
+  return String(r.created_at||((r[campoData]||"")+"T23:59:59"));
+}
+function ordemCronologicaDesc(campoData){
+  return (a,b)=>momentoRegistro(b,campoData).localeCompare(momentoRegistro(a,campoData))
+    ||String(b.id||"").localeCompare(String(a.id||""));
+}
 function renderCashFlow(){
   const el=$("#cashflowList"); if(!el) return;
   const focoBusca=focoBuscaAtual("cashBuscaInput");
@@ -2559,7 +2568,7 @@ function renderCashFlow(){
   </div>
   <div class="relatorio" style="margin:14px 16px 16px">
     <p style="font-size:15px"><strong>✔ Baixas recentes</strong></p>
-    ${(data.baixas||[]).slice(0,30).map(b=>{
+    ${[...(data.baixas||[])].sort(ordemCronologicaDesc("data_baixa")).slice(0,30).map(b=>{
       const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
       const c=(data.contas_bancarias||[]).find(x=>x.id===b.conta_id);
       return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
@@ -2570,7 +2579,7 @@ function renderCashFlow(){
         <button class="btn small danger" type="button" onclick="desfazerBaixa('${b.id}')">Desfazer baixa</button>
       </div>`;}).join("")||'<p class="hint">Nenhuma baixa ainda.</p>'}
     ${(data.transferencias_contas||[]).length?`<p style="font-size:15px;margin-top:16px"><strong>⇄ Transferências</strong> <span class="hint">(não entram no relatório: não são receita nem despesa)</span></p>
-    ${(data.transferencias_contas||[]).slice(0,20).map(t=>{
+    ${[...(data.transferencias_contas||[])].sort(ordemCronologicaDesc("data")).slice(0,20).map(t=>{
       const o=(data.contas_bancarias||[]).find(x=>x.id===t.conta_origem_id);
       const d=(data.contas_bancarias||[]).find(x=>x.id===t.conta_destino_id);
       return `<div style="padding:8px 0;border-top:1px solid var(--line)"><strong>${money(t.valor)}</strong> de ${esc(o?o.nome:"—")} para ${esc(d?d.nome:"—")} em ${fmt(t.data)}${t.descricao?" — "+esc(t.descricao):""}</div>`;
@@ -2763,10 +2772,11 @@ function buscaLancamento(l,q){
 function openUltimos(){
   const eventos=[];
   for(const l of (data.lancamentos||[]))
-    eventos.push({quando:l.updated_at||l.created_at||l.data,tipo:"lancamento",l});
+    eventos.push({quando:momentoRegistro(l,"data"),tipo:"lancamento",l});
   for(const b of (data.baixas||[]))
-    eventos.push({quando:b.created_at||b.data_baixa,tipo:"baixa",b});
-  eventos.sort((a,b)=>String(b.quando).localeCompare(String(a.quando)));
+    eventos.push({quando:momentoRegistro(b,"data_baixa"),tipo:"baixa",b});
+  eventos.sort((a,b)=>String(b.quando).localeCompare(String(a.quando))
+    ||((a.tipo==="baixa"?0:1)-(b.tipo==="baixa"?0:1)));
   const fmtQuando=q=>{
     const d=new Date(q);
     return isNaN(d)?fmt(String(q).slice(0,10))
@@ -3668,7 +3678,7 @@ function renderMovimentacao(){
       if(!st) return true;
       const bx=Number(l.valor_baixado||0),v=Number(l.valor||0);
       return st==="aberto"?bx<=0.004:st==="parcial"?(bx>0.004&&bx<v-0.004):bx>=v-0.004&&v>0; })
-    .sort((x,y)=>y.data.localeCompare(x.data) || String(y.created_at||"").localeCompare(String(x.created_at||"")));
+    .sort(ordemCronologicaDesc("data"));
   const entradas=todos.filter(l=>l.tipo==="entrada").length;
   const saidas=todos.filter(l=>l.tipo==="saida").length;
   const somaEntradas=todos.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
