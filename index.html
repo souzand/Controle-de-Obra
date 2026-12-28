@@ -760,6 +760,24 @@ function bindEvents(){
   $("#movFiltroStatus").onchange=()=>{ movLimit=100; renderMovimentacao(); };
 }
 
+/* Busca que redesenha a tela (Cash Flow, janela da obra): sem isto, ao
+   pausar de digitar a lista atualiza, o campo é recriado e o cursor sai,
+   obrigando a clicar de novo para continuar escrevendo. Guardamos onde o
+   cursor estava e devolvemos o foco ao campo novo, no mesmo lugar. */
+function focoBuscaAtual(id){
+  const campo=document.getElementById(id);
+  if(!campo||document.activeElement!==campo) return null;
+  return {inicio:campo.selectionStart,fim:campo.selectionEnd};
+}
+function restaurarFocoBusca(id,foco){
+  const campo=document.getElementById(id); if(!campo||!foco) return;
+  campo.focus({preventScroll:true});
+  try{
+    const inicio=foco.inicio??campo.value.length;
+    const fim=foco.fim??inicio;
+    campo.setSelectionRange(inicio,fim);
+  }catch(e){/* alguns navegadores não deixam posicionar em campo de busca */}
+}
 function melhorarFiltrosBuscaveis(raiz=document){
   // Campo ÚNICO: clicar abre a lista, digitar o nome filtra na hora.
   // O <select> continua escondido atrás, guardando o valor escolhido.
@@ -1063,6 +1081,7 @@ async function ensureOverhead(){
 let obraReportFiltro={tipo:"tudo",valor:""};
 function openObraReport(id){
   const o=obra(id); if(!o) return;
+  const focoBusca=focoBuscaAtual("obraReportBuscaInput");
   const f=obraReportFiltro;
   const dentro=dataIso=>{
     if(f.tipo==="tudo"||!f.valor) return true;
@@ -1094,7 +1113,7 @@ function openObraReport(id){
       <input id="obraReportValor" type="${inputTipo}" value="${esc(f.valor)}" ${f.tipo==="ano"?'min="2020" max="2100" placeholder="2026"':""}></div>`:""}
     <button class="btn" type="button" onclick="aplicarFiltroObraReport('${id}')">Filtrar</button>
     <div class="field" style="margin:0;flex:1;min-width:200px"><label>Buscar nome, valor ou descrição</label>
-      <input type="search" value="${esc(obraReportBusca)}" placeholder="Ex.: Carlos, 320, dumpster…"
+      <input type="search" id="obraReportBuscaInput" value="${esc(obraReportBusca)}" placeholder="Ex.: Carlos, 320, dumpster…"
         oninput="obraReportBusca=this.value;clearTimeout(window._orbT);window._orbT=setTimeout(()=>openObraReport('${id}'),400)"></div>
   </div>
   <div class="fin-summary" style="grid-template-columns:repeat(4,1fr)">
@@ -1125,6 +1144,7 @@ function openObraReport(id){
     </div>`).join("")
     :'<p class="hint">Nenhum lançamento neste filtro.</p>'}
   <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
+  restaurarFocoBusca("obraReportBuscaInput",focoBusca);
 }
 function aplicarFiltroObraReport(id){
   obraReportFiltro={tipo:$("#obraReportTipo").value,valor:$("#obraReportValor")?.value||""};
@@ -2453,6 +2473,7 @@ function saldoConta(conta){
 function valorAberto(l){ return Math.max(0,Number(l.valor||0)-Number(l.valor_baixado||0)); }
 function renderCashFlow(){
   const el=$("#cashflowList"); if(!el) return;
+  const focoBusca=focoBuscaAtual("cashBuscaInput");
   if(supabaseClient && currentUser && migrationPendingCash){
     el.innerHTML=`<div class="empty"><h3>Falta ativar a Conta Cash Flow no banco</h3>
       <p>Rode o arquivo <code>supabase/atualizacao-cashflow-e-relatorios.sql</code>
@@ -2495,7 +2516,7 @@ function renderCashFlow(){
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
       <div class="field" style="margin:0;flex:1;min-width:200px"><label>Buscar nome, valor ou descrição</label>
-        <input type="search" value="${esc(cashBusca)}" placeholder="Ex.: Carlos, 320, Frost Hill…"
+        <input type="search" id="cashBuscaInput" value="${esc(cashBusca)}" placeholder="Ex.: Carlos, 320, Frost Hill…"
           oninput="cashBusca=this.value;clearTimeout(window._cfT);window._cfT=setTimeout(renderCashFlow,400)"></div>
       <div class="field" style="margin:0"><label>Tipo</label>
         <select onchange="cashTipo=this.value;renderCashFlow()">
@@ -2535,6 +2556,7 @@ function renderCashFlow(){
       return `<div style="padding:8px 0;border-top:1px solid var(--line)"><strong>${money(t.valor)}</strong> de ${esc(o?o.nome:"—")} para ${esc(d?d.nome:"—")} em ${fmt(t.data)}${t.descricao?" — "+esc(t.descricao):""}</div>`;
     }).join("")}`:""}
   </div>`;
+  restaurarFocoBusca("cashBuscaInput",focoBusca);
 }
 function openContaForm(id){
   const c=id?(data.contas_bancarias||[]).find(x=>x.id===id):null;
@@ -3576,7 +3598,7 @@ async function deleteLancamento(id){
 }
 
 /* ---------- Formulários ---------- */
-function openModal(html){ $("#modalContent").innerHTML=html; $("#modal").showModal(); melhorarFiltrosBuscaveis($("#modalContent")); }
+function openModal(html){ $("#modalContent").innerHTML=html; const modal=$("#modal"); if(!modal.open) modal.showModal(); melhorarFiltrosBuscaveis($("#modalContent")); }
 function closeModal(){ $("#modal").close(); }
 function field(label,name,value="",type="text",extra=""){
   return `<div class="field"><label for="f_${name}">${label}</label>
