@@ -2158,8 +2158,13 @@ function openCorrigirPonto(id){
       <option ${r.tipo==="Entrada"?"selected":""}>Entrada</option>
       <option ${r.tipo==="Saída"?"selected":""}>Saída</option></select></div>
     ${field("Data e hora","data_hora",valorLocal,"datetime-local","required")}
-    <div class="field full"><label>Local</label>
-      <input name="local_trabalho" value="${esc(r.local_trabalho||"")}" required></div>
+    <div class="field full"><label>Local (obra)</label>
+      <select name="local_trabalho" required>
+        ${[...new Set([r.local_trabalho,...data.obras.filter(o=>!isOverhead(o)).map(o=>o.endereco||o.nome),"Local nao encontrado"].filter(Boolean))]
+          .sort((a,b)=>a.localeCompare(b))
+          .map(end=>`<option value="${esc(end)}" ${end===r.local_trabalho?"selected":""}>${esc(end)}</option>`).join("")}
+      </select>
+      <span class="hint">Escolha na lista — são os endereços das obras cadastradas.</span></div>
   </div><div class="modal-actions">
     <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
     <button class="btn primary" type="submit">Salvar correção</button></div></form>`);
