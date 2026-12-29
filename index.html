@@ -879,6 +879,7 @@ function melhorarFiltrosBuscaveis(raiz=document){
     campo.autocomplete="off"; campo.setAttribute("autocorrect","off");
     campo.setAttribute("autocapitalize","off"); campo.spellcheck=false;
     campo.setAttribute("data-lpignore","true"); campo.name="busca-filtro-"+listaId;
+    campo.dataset.comboDe=sel.id||"";
     const datalist=document.createElement("datalist");
     datalist.id=listaId;
     const textoSel=()=>sel.options[sel.selectedIndex]?.textContent||"";
@@ -923,6 +924,15 @@ function melhorarFiltrosBuscaveis(raiz=document){
     sel.addEventListener("change",()=>{ if(document.activeElement!==campo) campo.value=textoSel(); });
   });
 }
+function sincronizarCombosBuscaveis(){
+  // Valor mudado pelo programa (ex.: botão Ano atual) precisa
+  // aparecer no campo visível, não só no select escondido.
+  document.querySelectorAll("input.combo-busca[data-combo-de]").forEach(campo=>{
+    if(document.activeElement===campo) return;
+    const sel=document.getElementById(campo.dataset.comboDe);
+    if(sel) campo.value=sel.options[sel.selectedIndex]?.textContent||"";
+  });
+}
 function render(){
   $$(".tab").forEach(t=>t.classList.toggle("active",t.dataset.view===view));
   ["semana","obras","contatos","lembretes","prazos","movimentacao","cashflow","relatorios","ponto","equipe","historico"].forEach(v=>$("#view-"+v).style.display = v===view ? "" : "none");
@@ -939,6 +949,7 @@ function render(){
   }
   renderStats(); renderBoard(); renderObras(); renderContatos(); renderLembretes(); renderPrazos(); renderMovimentacao(); renderCashFlow(); renderRelatorios(); renderPonto(); renderEquipe(); renderHistorico();
   melhorarFiltrosBuscaveis();
+  sincronizarCombosBuscaveis();
 }
 
 
