@@ -1477,8 +1477,9 @@ function statusCadastro(rec,tipo){
 }
 function openVerificacaoCadastro(){
   const itens=[
-    ...(verificacaoFiltroTipo==="subcontratados"?[]:(data.pessoas||[]).map(r=>({r,tipo:"pessoas",rotulo:TIPOS_CONTATO[tipoContatoPessoa(r)]}))),
-    ...(verificacaoFiltroTipo==="pessoas"?[]:(data.subcontratados||[]).map(r=>({r,tipo:"subcontratados",rotulo:TIPOS_CONTATO[tipoContato(r,"subcontratados")]})))
+    // Cliente/fornecedor não entram na verificação (decisão do Anderson).
+    ...(verificacaoFiltroTipo==="subcontratados"?[]:(data.pessoas||[]).filter(r=>!["cliente","fornecedor"].includes(tipoContatoPessoa(r))).map(r=>({r,tipo:"pessoas",rotulo:TIPOS_CONTATO[tipoContatoPessoa(r)]}))),
+    ...(verificacaoFiltroTipo==="pessoas"?[]:(data.subcontratados||[]).filter(r=>!["cliente","fornecedor"].includes(tipoContato(r,"subcontratados"))).map(r=>({r,tipo:"subcontratados",rotulo:TIPOS_CONTATO[tipoContato(r,"subcontratados")]})))
   ].map(x=>({...x,st:statusCadastro(x.r,x.tipo)}))
    .sort((a,b)=>a.st.grupo-b.st.grupo||String(a.r.nome).localeCompare(String(b.r.nome),"pt-BR"));
   openModal(`<h2>✅ Verificação de cadastro</h2>
