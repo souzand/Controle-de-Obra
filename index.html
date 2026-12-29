@@ -177,7 +177,25 @@
     body.imprimindo-relatorio .rel-filtros{display:none!important}
     body.imprimindo-relatorio{background:#fff;color:#000}
     body.imprimindo-relatorio .rel-rolagem{max-height:none!important;overflow:visible!important}
-    body.imprimindo-relatorio *{color:#000!important;background:transparent!important;box-shadow:none!important}}
+    body.imprimindo-relatorio *{color:#000!important;background:transparent!important;box-shadow:none!important}
+    body.imprimindo-pdf-obra .topbar,body.imprimindo-pdf-obra main,
+    body.imprimindo-pdf-obra footer,body.imprimindo-pdf-obra dialog{display:none!important}
+    body.imprimindo-pdf-obra{background:#fff;color:#000}
+    body.imprimindo-pdf-obra #pdfPorObra{display:block!important}}
+  #pdfPorObra{display:none;font-family:Arial,Helvetica,sans-serif;color:#000}
+  #pdfPorObra h1{font-size:20px;margin:0 0 2px}
+  #pdfPorObra h2{font-size:16px;margin:22px 0 6px;break-after:avoid}
+  #pdfPorObra .pdf-meta{font-size:12px;color:#333;margin:2px 0}
+  #pdfPorObra table{width:100%;border-collapse:collapse;font-size:12px}
+  #pdfPorObra th,#pdfPorObra td{padding:5px 6px;border-bottom:1px solid #ccc;text-align:left;vertical-align:top}
+  #pdfPorObra th{border-bottom:2px solid #000}
+  #pdfPorObra td.num,#pdfPorObra th.num{text-align:right;white-space:nowrap}
+  #pdfPorObra tr{break-inside:avoid}
+  #pdfPorObra .pdf-tipo td{font-weight:800;background:#eee}
+  #pdfPorObra .pdf-cat td{font-weight:700}
+  #pdfPorObra .pdf-item td:first-child{padding-left:28px}
+  #pdfPorObra .pdf-total td{font-weight:800;border-top:2px solid #000;border-bottom:2px solid #000}
+  #pdfPorObra small{display:block;color:#444}
   .btn-limpar-filtros{background:#c62828!important;color:#fff!important;border-color:#8e1414!important;font-weight:800}
   .cadastro-status{font-weight:800}.cadastro-ok{color:#2e9e5b}.cadastro-andamento{color:#e8a33d}
 </style>
@@ -837,7 +855,7 @@ function bindEvents(){
   periodoAnoAtual();
   for(const id of ["#relInicioMes","#relInicioAno","#relFimMes","#relFimAno"])
     $(id).onchange=()=>{ relFiltro.dataIni=""; relFiltro.dataFim=""; relFiltro.rotuloPeriodo=""; renderRelatorios(); };
-  $("#relLimpar").onclick=()=>{ periodoAnoAtual(); relFiltro.dataIni=""; relFiltro.dataFim=""; relFiltro.rotuloPeriodo="Ano atual"; renderRelatorios(); };
+  $("#relLimpar").onclick=()=>{ periodoAnoAtual(); relFiltro.dataIni=""; relFiltro.dataFim=""; relFiltro.rotuloPeriodo="Ano atual"; renderRelatorios(); sincronizarCombosBuscaveis(true); };
   $("#newTransferBtn").onclick=()=>openTransferForm();
   $("#movFiltroObra").onchange=()=>{ movLimit=100; renderMovimentacao(); };
   $("#movFiltroTipo").onchange=()=>{ movLimit=100; renderMovimentacao(); };
@@ -924,11 +942,14 @@ function melhorarFiltrosBuscaveis(raiz=document){
     sel.addEventListener("change",()=>{ if(document.activeElement!==campo) campo.value=textoSel(); });
   });
 }
-function sincronizarCombosBuscaveis(){
+function sincronizarCombosBuscaveis(forcar){
   // Valor mudado pelo programa (ex.: botão Ano atual) precisa
   // aparecer no campo visível, não só no select escondido.
+  // forcar=true ignora o foco: no Safari, clicar num botão NÃO tira
+  // o foco do campo de busca, e era isso que mantinha "dezembro"
+  // visível depois do Ano atual (resultado certo, filtro errado).
   document.querySelectorAll("input.combo-busca[data-combo-de]").forEach(campo=>{
-    if(document.activeElement===campo) return;
+    if(!forcar&&document.activeElement===campo) return;
     const sel=document.getElementById(campo.dataset.comboDe);
     if(sel) campo.value=sel.options[sel.selectedIndex]?.textContent||"";
   });
@@ -4755,7 +4776,7 @@ function atalhoPeriodoRel(tipo){
   }else if(tipo==="tudo"){
     setComp(new Date(hoje.getFullYear()-5,0,1),new Date(hoje.getFullYear()+2,11,31),"Todo o período");
   }
-  renderRelatorios(); melhorarFiltrosBuscaveis();
+  renderRelatorios(); melhorarFiltrosBuscaveis(); sincronizarCombosBuscaveis(true);
 }
 function htmlFiltrosRel(){
   const obrasOrdenadas=[...data.obras].sort((a,b)=>
@@ -4892,7 +4913,95 @@ function linhaLancRel(l,extra=""){
     ${botaoVerArquivo(l)}
     <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button></div>`;
 }
+/* PDF do Por obra: mesma separação da tela, tudo expandido,
+   sem botões +: obra -> Entrada/Saída -> categoria -> cada item,
+   subtotais por categoria, tipo e obra. */
+function htmlPdfPorObra(lancs,obrasOrdenadas){
+  const soma=(ls,fn)=>ls.reduce((t,l)=>t+fn(l),0);
+  const vals=ls=>[money(soma(ls,l=>Number(l.valor||0))),
+    money(soma(ls,l=>Number(l.valor_baixado||0))),
+    money(soma(ls,l=>valorAberto(l)))];
+  const linha=(rotulo,ls,classe)=>`<tr class="${classe||""}"><td>${rotulo}</td>`
+    +vals(ls).map(v=>`<td class="num">${v}</td>`).join("")+"</tr>";
+  const obrasVisiveis=obrasOrdenadas
+    .map(o=>({o,ls:lancs.filter(l=>l.obra_id===o.id)}))
+    .filter(x=>x.ls.length);
+  const {ini,fim}=periodoCompRel();
+  const compTxt=c=>c?c.slice(5,7)+"/"+c.slice(0,4):"";
+  const periodo=(relFiltro.dataIni||relFiltro.dataFim)
+    ?fmt(relFiltro.dataIni)+" a "+fmt(relFiltro.dataFim)
+    :"competência "+compTxt(ini)+" a "+compTxt(fim);
+  const filtros=[];
+  if(obrasFiltroRel.size) filtros.push(obrasFiltroRel.size+" obra(s) selecionada(s)");
+  if(relFiltro.tipo) filtros.push("só "+(relFiltro.tipo==="entrada"?"entradas":"saídas"));
+  if(relFiltro.situacao) filtros.push("situação: "+relFiltro.situacao);
+  if(relFiltro.categorias.size) filtros.push(relFiltro.categorias.size+" categoria(s)");
+  if(relFiltro.pessoas.size) filtros.push(relFiltro.pessoas.size+" pessoa(s)");
+  if(relFiltro.carros.size) filtros.push(relFiltro.carros.size+" carro(s)");
+  if(relFiltro.busca) filtros.push('busca: "'+relFiltro.busca+'"');
+  const emissao=new Date().toLocaleString("pt-BR");
+  let html=`<h1>Controle Innova Administrativo</h1>
+  <p class="pdf-meta"><strong>Relatório Por obra</strong> · ${esc(relFiltro.rotuloPeriodo||periodo)}</p>
+  <p class="pdf-meta">Período: ${esc(periodo)}${filtros.length?" · Filtros: "+esc(filtros.join(" · ")):""}</p>
+  <p class="pdf-meta">Emitido em ${esc(emissao)} · ${obrasVisiveis.length} obra(s) · ${lancs.length} lançamento(s)</p>`;
+  if(!obrasVisiveis.length)
+    return html+"<p>Nenhuma obra com lançamento nesses filtros.</p>";
+  for(const {o,ls} of obrasVisiveis){
+    const ent=ls.filter(l=>l.tipo==="entrada"),sai=ls.filter(l=>l.tipo==="saida");
+    html+=`<h2>${esc(nomeObra(o))} <small style="display:inline">${esc(STATUS[o.status]||o.status||"")}`
+      +(isOverhead(o)?"":" · valor da obra "+money(o.valor||0)
+        +" · lucro no filtro "+money(soma(ent,l=>Number(l.valor||0))-soma(sai,l=>Number(l.valor||0))))
+      +`</small></h2>
+    <table><thead><tr><th>Tipo / Categoria / Lançamento</th>
+    <th class="num">Valores (entrada e saída)</th><th class="num">Recebido / pago</th>
+    <th class="num">A receber / a pagar</th></tr></thead><tbody>`;
+    for(const tipo of ["entrada","saida"]){
+      const doTipo=ls.filter(l=>l.tipo===tipo);
+      if(!doTipo.length) continue;
+      html+=linha(tipo==="entrada"?"⬆️ Entrada":"⬇️ Saída",doTipo,"pdf-tipo");
+      const cats=[...new Set(doTipo.map(l=>categoriaCanonica(l.categoria)))].sort();
+      for(const cat of cats){
+        const daCat=doTipo.filter(l=>categoriaCanonica(l.categoria)===cat)
+          .sort(ordemCronologicaAsc("data"));
+        html+=linha("&nbsp;&nbsp;"+esc(cat)+" ("+daCat.length+")",daCat,"pdf-cat");
+        for(const l of daCat)
+          html+=linha(fmt(l.data)+" · "+esc(l.descricao||l.categoria)
+            +(nomePessoaLancamento(l)?" · "+esc(nomePessoaLancamento(l)):"")
+            +infoBaixaHtml(l),[l],"pdf-item");
+      }
+    }
+    html+=`<tr class="pdf-total"><td>${esc(nomeObra(o))} — Total</td>
+      <td class="num">⬆️ ${money(soma(ent,l=>Number(l.valor||0)))} · ⬇️ ${money(soma(sai,l=>Number(l.valor||0)))}</td>
+      <td class="num">⬆️ ${money(soma(ent,l=>Number(l.valor_baixado||0)))} · ⬇️ ${money(soma(sai,l=>Number(l.valor_baixado||0)))}</td>
+      <td class="num">⬆️ ${money(soma(ent,l=>valorAberto(l)))} · ⬇️ ${money(soma(sai,l=>valorAberto(l)))}</td></tr>`;
+    html+="</tbody></table>";
+  }
+  const entT=lancs.filter(l=>l.tipo==="entrada"),saiT=lancs.filter(l=>l.tipo==="saida");
+  html+=`<h2>Total geral do filtro</h2><table><tbody>
+  <tr class="pdf-total"><td>⬆️ Entradas · ⬇️ Saídas</td>
+  <td class="num">⬆️ ${money(soma(entT,l=>Number(l.valor||0)))} · ⬇️ ${money(soma(saiT,l=>Number(l.valor||0)))}</td>
+  <td class="num">⬆️ ${money(soma(entT,l=>Number(l.valor_baixado||0)))} · ⬇️ ${money(soma(saiT,l=>Number(l.valor_baixado||0)))}</td>
+  <td class="num">⬆️ ${money(soma(entT,l=>valorAberto(l)))} · ⬇️ ${money(soma(saiT,l=>valorAberto(l)))}</td></tr>
+  </tbody></table>`;
+  return html;
+}
+function exportarPdfPorObra(){
+  const obrasOrdenadas=[...data.obras].sort((a,b)=>
+    (isOverhead(a)-isOverhead(b))||
+    ((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9))||
+    a.nome.localeCompare(b.nome));
+  let area=document.getElementById("pdfPorObra");
+  if(!area){ area=document.createElement("div"); area.id="pdfPorObra";
+    document.body.appendChild(area); }
+  area.innerHTML=htmlPdfPorObra(lancsFiltradosRel(),obrasOrdenadas);
+  document.body.classList.add("imprimindo-pdf-obra");
+  const limpar=()=>{ document.body.classList.remove("imprimindo-pdf-obra");
+    window.removeEventListener("afterprint",limpar); };
+  window.addEventListener("afterprint",limpar);
+  setTimeout(()=>window.print(),50);
+}
 function imprimirRelatorio(){
+  if(relatorioAtivo==="todasobras") return exportarPdfPorObra();
   document.body.classList.add("imprimindo-relatorio");
   const limpar=()=>{ document.body.classList.remove("imprimindo-relatorio");
     window.removeEventListener("afterprint",limpar); };
@@ -4939,7 +5048,8 @@ function renderRelatorios(){
     return `<div class="relatorio" style="margin:14px 16px 16px">
     <p style="font-size:15px"><strong>🗂️ Por obra</strong>
     <span class="hint">(só obras com lançamento nos filtros acima · clique no + para abrir tipo → categoria → lançamentos · Overhead por último)</span></p>
-    <p><button class="btn" type="button" onclick="exportarObrasSelecionadas()">⬇️ Exportar ${obrasFiltroRel.size?"obras selecionadas":"obras do filtro"}</button>
+    <p><button class="btn" type="button" onclick="exportarPdfPorObra()">🖨️ Exportar PDF</button>
+    <button class="btn" type="button" onclick="exportarObrasSelecionadas()">⬇️ Exportar ${obrasFiltroRel.size?"obras selecionadas":"obras do filtro"} (Excel)</button>
     <span class="hint">${obrasVisiveis.length} obra(s) · ${lancs.length} lançamento(s)</span></p>
     ${cabecalho}
     <div class="rel-rolagem">
@@ -5314,6 +5424,7 @@ function renderRelatorios(){
   ${relatorioAtivo==="transferencias"?htmlTransferencias():""}`;
   restaurarFocoBusca("relBusca",focoBusca);
   melhorarFiltrosBuscaveis(el);
+  sincronizarCombosBuscaveis();
 }
 
 function alternarFiltroTipo(tipo,marcado){
