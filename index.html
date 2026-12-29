@@ -169,7 +169,15 @@
     body.imprimindo-semanal #relatorioSemanal{margin:0!important;border:none;background:#fff}
     body.imprimindo-semanal #relatorioSemanal .semanal-detalhe{display:block!important}
     body.imprimindo-semanal .semanal-tabela{overflow:visible}
-    body.imprimindo-semanal .semanal-linha{min-width:0;font-size:12px}}
+    body.imprimindo-semanal .semanal-linha{min-width:0;font-size:12px}
+    body.imprimindo-relatorio .topbar,body.imprimindo-relatorio main>nav,
+    body.imprimindo-relatorio section:not(#view-relatorios),
+    body.imprimindo-relatorio #view-relatorios .panel-head,
+    body.imprimindo-relatorio #relatoriosList .tabs,
+    body.imprimindo-relatorio .rel-filtros{display:none!important}
+    body.imprimindo-relatorio{background:#fff;color:#000}
+    body.imprimindo-relatorio .rel-rolagem{max-height:none!important;overflow:visible!important}
+    body.imprimindo-relatorio *{color:#000!important;background:transparent!important;box-shadow:none!important}}
 </style>
 </head>
 <body>
@@ -3893,6 +3901,13 @@ function linhaLancRel(l,extra=""){
     ${botaoVerArquivo(l)}
     <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button></div>`;
 }
+function imprimirRelatorio(){
+  document.body.classList.add("imprimindo-relatorio");
+  const limpar=()=>{ document.body.classList.remove("imprimindo-relatorio");
+    window.removeEventListener("afterprint",limpar); };
+  window.addEventListener("afterprint",limpar);
+  setTimeout(()=>window.print(),50);
+}
 function renderRelatorios(){
   const el=$("#relatoriosList"); if(!el) return;
   const focoBusca=focoBuscaAtual("relBusca");
@@ -4272,6 +4287,7 @@ function renderRelatorios(){
     ${abas.map(([v,r])=>`<button class="tab ${relatorioAtivo===v?"active":""}" type="button" onclick="relatorioAtivo='${v}';renderRelatorios()">${r}</button>`).join("")}
     <button class="tab" type="button" onclick="${relatorioAtivo==="semanal"?"exportarRelatorioSemanalExcel()":"exportarRelatorioExcel()"}">⬇️ Exportar Excel</button>
     <button class="tab" type="button" onclick="exportarPlanilhaLancamentos()">📋 Exportar igual planilha Lançamentos</button>
+    <button class="tab" type="button" onclick="imprimirRelatorio()">🖨️ Imprimir / PDF</button>
   </div>
   ${relatorioAtivo==="semanal"?htmlRelatorioSemanal():""}
   ${relatorioAtivo==="todasobras"?htmlPorObra():""}
