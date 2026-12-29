@@ -3782,8 +3782,6 @@ function renderCashFlow(){
       <button class="btn small" type="button" onclick="openContaForm('${c.id}')">Editar conta</button>
     </div>`).join(""):'<div class="empty"><h3>Nenhuma conta ainda</h3><p>Clique em “+ Nova conta” e informe o saldo inicial.</p></div>'}
   </div>
-  ${(()=>{const inativas=(data.contas_bancarias||[]).filter(c=>c.ativo===false);
-    return inativas.length?`<p class="hint" style="margin:10px 16px 0">Contas desativadas (fora do total): ${inativas.map(c=>`<a href="#" title="Ver extrato da conta" onclick="openExtratoConta('${c.id}');return false">${esc(c.nome)}</a> (${money(saldoConta(c))})`).join(" · ")}</p>`:"";})()}
   <div class="relatorio" style="margin:14px 16px 0">
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
       <p style="font-size:15px;margin:0"><strong>⏳ Em aberto</strong> <span class="hint">(${abertas.length} lançamento(s) aguardando baixa — marque vários para baixar de uma vez na mesma conta)</span></p>
