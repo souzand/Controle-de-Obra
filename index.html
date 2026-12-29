@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Controle de Obra — Semana da Equipe</title>
+<title>Controle Innova Administrativo — Semana da Equipe</title>
 <meta name="description" content="Gerencie obras, pessoas e a agenda semanal da equipe. Código no GitHub, banco de dados no Supabase.">
 <style>
   :root{
@@ -178,6 +178,8 @@
     body.imprimindo-relatorio{background:#fff;color:#000}
     body.imprimindo-relatorio .rel-rolagem{max-height:none!important;overflow:visible!important}
     body.imprimindo-relatorio *{color:#000!important;background:transparent!important;box-shadow:none!important}}
+  .btn-limpar-filtros{background:#c62828!important;color:#fff!important;border-color:#8e1414!important;font-weight:800}
+  .cadastro-status{font-weight:800}.cadastro-ok{color:#2e9e5b}.cadastro-andamento{color:#e8a33d}
 </style>
 </head>
 <body>
@@ -185,7 +187,7 @@
   <div class="topbar-inner">
     <div class="logo" aria-hidden="true">🏗️</div>
     <div class="title">
-      <h1>Controle de Obra</h1>
+      <h1>Controle Innova Administrativo</h1>
       <p>Obras, equipe e agenda da semana em um só lugar</p>
     </div>
     <div class="spacer"></div>
@@ -256,7 +258,7 @@
       <div class="panel-head">
         <div><h2>Obras</h2><p>Endereço, cliente, início, término, status e equipe alocada.</p></div>
         <div class="spacer"></div>
-        <input type="search" id="searchObras" placeholder="Buscar obra, cliente ou endereço…">
+        <input type="search" id="searchObras" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="Buscar obra, cliente ou endereço…">
         <select id="filtroStatusObras" aria-label="Filtrar obras por situação">
           <option value="">Todas as situações</option>
           <option value="abertas">Em aberto</option>
@@ -292,8 +294,10 @@
           <option value="subcontratado">🤝 Subcontratados</option>
           <option value="registro">📌 Só registro</option>
         </select>
-        <input type="search" id="searchContatos" placeholder="Buscar nome, função ou telefone…">
+        <input type="search" id="searchContatos" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="Buscar nome, função ou telefone…">
         <button class="btn" type="button" onclick="openJuntarDuplicadas()">🔀 Juntar duplicadas</button>
+        <button class="btn" type="button" onclick="openVerificacaoCadastro()">✅ Verificação de cadastro</button>
+        <button class="btn" type="button" onclick="openCarros()">🚐 Carros</button>
         <button class="btn primary" id="newContatoBtn" type="button">+ Novo contato</button>
       </div>
       <div id="contatosList"></div>
@@ -338,7 +342,7 @@
           <option value="parcial">Só parcial</option>
           <option value="baixado">Só baixado</option>
         </select>
-        <input type="search" id="movBusca" placeholder="Buscar nome, valor, descrição…">
+        <input type="search" id="movBusca" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="Buscar nome, valor, descrição…">
         <button class="btn" type="button" onclick="openOcorrencias()">🗓️ Ocorrências do dia</button>
         <button class="btn" type="button" onclick="openUltimos()">🕘 Últimos lançamentos</button>
         <button class="btn" type="button" onclick="conferirReceitasObras()">🧾 Conferir receitas das obras</button>
@@ -415,7 +419,7 @@
     <div class="panel">
       <div class="panel-head">
         <div><h2>Histórico de alterações</h2>
-        <p>Toda criação, edição e exclusão fica registrada no banco com quem fez e quando. O histórico não pode ser apagado pelo aplicativo.</p></div>
+        <p>Toda criação, edição e exclusão fica registrada no banco com quem fez e quando. Excluído some dos totais e das baixas, mas fica aqui para restaurar; só o principal confirma a exclusão definitiva.</p></div>
         <div class="spacer"></div>
         <button class="btn" id="refreshHistoricoBtn" type="button">Atualizar</button>
       </div>
@@ -464,6 +468,9 @@ data.baixas = data.baixas || [];
 data.transferencias_contas = data.transferencias_contas || [];
 data.fechadores = data.fechadores || [];
 data.lembretes = data.lembretes || [];
+data.carros = data.carros || [];
+let excluidos = JSON.parse(localStorage.getItem("obra_excluidos_v1") || '{"obras":[],"pessoas":[],"subcontratados":[],"lancamentos":[]}');
+let migrationPendingLote5 = false;
 let migrationPendingBloqueios = false;
 let migrationPendingFinanceiro = false;
 let migrationPendingUpload = false;
@@ -472,6 +479,7 @@ let migrationPendingWhats = false; // registro de envios de WhatsApp
 let migrationPendingCash = false; // cash flow / relatórios / categoria / ponto
 let migrationPendingFechadores = false;
 let migrationPendingLembretes = false; // contatos (aparece na Semana) + lembretes
+let verificacaoFiltroTipo = ""; // "" | pessoas | subcontratados
 let boardSubject = "pessoas";       // pessoas | subcontratados
 let boardSortDay = null;            // dia (iso) ordenado por obra, ou null = ordem manual
 let allocFormContext = null;      // para voltar à alocação depois de criar obra
@@ -568,7 +576,7 @@ async function alternarModoSub(id){
       :"⭐ Pagamento parcial liberado conforme o recebimento.","ok");
     render();
   }catch(err){
-    alert("Erro ao salvar a escolha: "+(err.message||err)+"\nSe for a primeira vez, rode o SQL supabase/atualizacao-prioridade-sub.sql no Supabase do Controle de Obra.");
+    alert("Erro ao salvar a escolha: "+(err.message||err)+"\nSe for a primeira vez, rode o SQL supabase/atualizacao-prioridade-sub.sql no Supabase do Controle Innova Administrativo.");
   }
 }
 function seloPrioridadeSub(l){
@@ -781,7 +789,7 @@ function bindEvents(){
   $("#newObraBtn").onclick=()=>openObraForm();
   $("#newContatoBtn").onclick=()=>openNovoContato();
   $("#newLembreteBtn").onclick=()=>openLembreteForm();
-  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[],bloqueios:[],lancamentos:[],categorias_financeiras:[],subcontratados:[]}; members=[]; historico=[]; workspaceOwnerId=null; myRole="dono"; notice("Você saiu. Faça login para ver os dados."); render(); };
+  $("#logoutBtn").onclick=async()=>{ await supabaseClient?.auth.signOut(); currentUser=null; data={pessoas:[],obras:[],alocacoes:[],bloqueios:[],lancamentos:[],categorias_financeiras:[],subcontratados:[],carros:[]}; excluidos={obras:[],pessoas:[],subcontratados:[],lancamentos:[],alocacoes:[]}; members=[]; historico=[]; workspaceOwnerId=null; myRole="dono"; notice("Você saiu. Faça login para ver os dados."); render(); };
   $("#blockDayBtn").onclick=()=>openBlockForm();
   $("#exportExcelBtn").onclick=exportWeekExcel;
   $("#inviteBtn").onclick=openInviteForm;
@@ -869,7 +877,9 @@ function melhorarFiltrosBuscaveis(raiz=document){
     campo.placeholder="Clique e digite para buscar…";
     campo.setAttribute("aria-label","Buscar e escolher na lista");
     campo.setAttribute("list",listaId);
-    campo.autocomplete="off";
+    campo.autocomplete="off"; campo.setAttribute("autocorrect","off");
+    campo.setAttribute("autocapitalize","off"); campo.spellcheck=false;
+    campo.setAttribute("data-lpignore","true"); campo.name="busca-filtro-"+listaId;
     const datalist=document.createElement("datalist");
     datalist.id=listaId;
     const textoSel=()=>sel.options[sel.selectedIndex]?.textContent||"";
@@ -892,7 +902,8 @@ function melhorarFiltrosBuscaveis(raiz=document){
     });
     campo.addEventListener("change",()=>{
       const q=campo.value.trim().toLowerCase();
-      const exato=[...sel.options].find(o=>o.textContent.toLowerCase()===q);
+      const exato=[...sel.options].find(o=>o.textContent.toLowerCase()===q)
+        || (q.length>=2 ? [...sel.options].find(o=>o.value!==""&&o.textContent.toLowerCase().includes(q)) : null);
       if(exato){
         if(sel.value!==exato.value){
           sel.value=exato.value;
@@ -1290,6 +1301,8 @@ function cartaoPessoa(p){
     ${p.email?`<p>✉️ ${esc(p.email)}</p>`:""}
     ${p.email_ponto&&p.email_ponto!==p.email?`<p>🕐 ${esc(p.email_ponto)}</p>`:""}
     ${p.documento?`<p>🪪 ${esc(p.documento)}</p>`:""}
+    ${p.endereco?`<p>📍 ${esc(p.endereco)}</p>`:""}
+    <p class="cadastro-status ${statusCadastro(p,"pessoas").grupo===0?"cadastro-andamento":"cadastro-ok"}">${statusCadastro(p,"pessoas").grupo===0?"⚠️":"✅"} ${esc(statusCadastro(p,"pessoas").rotulo)}</p>
     ${p.no_grupo_whatsapp?'<p><span class="chip">📲 Participante do grupo</span></p>':""}
     ${p.observacoes?`<p>${esc(p.observacoes)}</p>`:""}
     ${registro?"":`<div class="chips"><span class="chip">${free} dia(s) livre(s) nesta semana</span></div>`}
@@ -1308,6 +1321,8 @@ function cartaoSub(x){
     <p>📱 ${esc(x.telefone||"Telefone não informado")}</p>
     ${x.email?`<p>✉️ ${esc(x.email)}</p>`:""}
     ${x.documento?`<p>🪪 ${esc(x.documento)}</p>`:""}
+    ${x.endereco?`<p>📍 ${esc(x.endereco)}</p>`:""}
+    <p class="cadastro-status ${statusCadastro(x,"subcontratados").grupo===0?"cadastro-andamento":"cadastro-ok"}">${statusCadastro(x,"subcontratados").grupo===0?"⚠️":"✅"} ${esc(statusCadastro(x,"subcontratados").rotulo)}</p>
     ${x.descricao?`<p>${esc(x.descricao)}</p>`:""}
     <div class="fin-summary">
       <div><b>${money(t.total)}</b><span>Valor total</span></div>
@@ -1319,6 +1334,157 @@ function cartaoSub(x){
       <button class="btn small" onclick="openSubForm('${x.id}')">Editar</button>
       <button class="btn small danger" onclick="deleteRecord('subcontratados','${x.id}','este subcontratado e suas alocações')">Excluir</button>
     </div></article>`;
+}
+/* Carro com cadastro próprio (Contatos → 🚐 Carros): lista oficial,
+   escolher em vez de digitar; renomear acompanha os lançamentos. */
+function listaCarros(){
+  const nomes=new Map();
+  for(const c of data.carros||[])
+    if(c.ativo!==false&&nomeCarro(c.nome)) nomes.set(chaveCanonica(c.nome),nomeCarro(c.nome));
+  for(const l of data.lancamentos||[]){
+    const n=nomeCarro(l.carro);
+    if(n&&!nomes.has(chaveCanonica(n))) nomes.set(chaveCanonica(n),n);
+  }
+  if(!nomes.size)
+    for(const n of ["Ford Transit 150","Ford Transit 250","Ford Transit 350","Chevrolet Silverado"])
+      nomes.set(chaveCanonica(n),n);
+  return [...nomes.values()].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+}
+function openCarros(){
+  if(supabaseClient&&currentUser&&migrationPendingLote5){
+    alert("Para cadastrar carros, rode primeiro o SQL supabase/lote5-restante-2026-12-29.sql no Supabase do Controle Innova Administrativo.");
+    return;
+  }
+  const carros=[...(data.carros||[])].sort((a,b)=>String(a.nome).localeCompare(String(b.nome),"pt-BR"));
+  const uso=nome=>(data.lancamentos||[]).filter(l=>chaveCanonica(nomeCarro(l.carro))===chaveCanonica(nome)).length;
+  openModal(`<h2>🚐 Carros cadastrados</h2>
+  <p class="sub">Lista oficial de carros: no lançamento você escolhe daqui, sem digitar. Renomear aqui acompanha todos os lançamentos e relatórios.</p>
+  ${carros.length?carros.map(c=>`<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
+    <div style="flex:1;min-width:200px"><strong>${esc(nomeCarro(c.nome))}</strong>
+    <small style="display:block">${uso(c.nome)} lançamento(s)${c.ativo===false?" · desativado (não aparece para escolher)":""}</small></div>
+    <button class="btn small" type="button" onclick="renomearCarro('${c.id}')">Renomear</button>
+    <button class="btn small" type="button" onclick="alternarCarroAtivo('${c.id}')">${c.ativo===false?"Ativar":"Desativar"}</button>
+  </div>`).join(""):'<p class="hint">Nenhum carro cadastrado ainda. Os que já aparecem nos lançamentos entram na lista ao rodar o SQL do lote 5.</p>'}
+  <form id="novoCarroForm" style="margin-top:14px"><div class="form">
+    <div class="field full"><label for="f_novo_carro">Novo carro</label>
+    <input id="f_novo_carro" name="nome" required autocomplete="off" placeholder="Ex.: Ford Transit 150"></div>
+  </div><div class="modal-actions">
+    <button class="btn" type="button" onclick="closeModal()">Fechar</button>
+    <button class="btn primary" type="submit">+ Cadastrar carro</button></div></form>`);
+  $("#novoCarroForm").onsubmit=async e=>{
+    e.preventDefault();
+    const nome=nomeCarro(formData(e.target).nome);
+    if(!nome) return;
+    if(listaCarros().some(n=>chaveCanonica(n)===chaveCanonica(nome))){
+      alert("Esse carro já está cadastrado: "+nome); return;
+    }
+    try{
+      await persist("carros",{id:uid(),nome,ativo:true});
+      notice(`🚐 Carro <strong>${esc(nome)}</strong> cadastrado.`,"ok");
+      render(); openCarros();
+    }catch(err){ alert("Erro ao cadastrar carro: "+(err.message||err)); }
+  };
+}
+async function renomearCarro(id){
+  const c=(data.carros||[]).find(x=>x.id===id); if(!c) return;
+  const novo=nomeCarro(prompt("Novo nome do carro (acompanha todos os lançamentos):",nomeCarro(c.nome))||"");
+  if(!novo||chaveCanonica(novo)===chaveCanonica(c.nome)) return;
+  if(listaCarros().some(n=>chaveCanonica(n)===chaveCanonica(novo))){
+    alert("Já existe um carro com esse nome: "+novo); return;
+  }
+  try{
+    const antigo=nomeCarro(c.nome);
+    await persist("carros",{...c,nome:novo});
+    for(const l of (data.lancamentos||[]).filter(x=>chaveCanonica(nomeCarro(x.carro))===chaveCanonica(antigo)))
+      await persist("lancamentos",{...l,carro:novo});
+    notice(`🚐 Carro renomeado para <strong>${esc(novo)}</strong> em todos os lançamentos.`,"ok");
+    render(); openCarros();
+  }catch(err){ alert("Erro ao renomear carro: "+(err.message||err)); }
+}
+async function alternarCarroAtivo(id){
+  const c=(data.carros||[]).find(x=>x.id===id); if(!c) return;
+  try{
+    await persist("carros",{...c,ativo:c.ativo===false});
+    render(); openCarros();
+  }catch(err){ alert("Erro: "+(err.message||err)); }
+}
+
+/* Verificação de cadastro: o que falta para a pessoa/sub estar
+   completa para fins contábeis, jurídicos e financeiros. */
+function statusCadastro(rec,tipo){
+  if(rec.nao_precisa_nada)
+    return {grupo:2,rotulo:"Cadastro concluído",detalhe:"Não precisa de nada",faltas:[]};
+  if(rec.dados_suficientes)
+    return {grupo:1,rotulo:"Cadastro concluído",detalhe:"Dados que temos já são suficientes",faltas:[]};
+  const faltas=[];
+  if(String(rec.nome||"").trim().split(/\s+/).length<2) faltas.push("nome completo");
+  if(!String(rec.endereco||"").trim()) faltas.push("endereço");
+  if(!String(rec.telefone||"").trim()) faltas.push("telefone");
+  if(!String(rec.email||"").trim()) faltas.push("e-mail");
+  if(!String(rec.documento||"").trim()) faltas.push("documento americano");
+  if(tipo==="pessoas"){
+    if(!rec.formulario_w4) faltas.push("formulário W-4");
+    if(!rec.formulario_i9) faltas.push("formulário I-9");
+  }else{
+    if(!rec.formulario_w9) faltas.push("formulário W-9");
+    if(!rec.seguro_copia) faltas.push("cópia do seguro da empresa");
+  }
+  return faltas.length
+    ? {grupo:0,rotulo:"Cadastro em andamento",detalhe:"Falta: "+faltas.join(", "),faltas}
+    : {grupo:1,rotulo:"Cadastro concluído",detalhe:"Tudo registrado",faltas:[]};
+}
+function openVerificacaoCadastro(){
+  const itens=[
+    ...(verificacaoFiltroTipo==="subcontratados"?[]:(data.pessoas||[]).map(r=>({r,tipo:"pessoas",rotulo:"Pessoa"}))),
+    ...(verificacaoFiltroTipo==="pessoas"?[]:(data.subcontratados||[]).map(r=>({r,tipo:"subcontratados",rotulo:"Subcontratado"})))
+  ].map(x=>({...x,st:statusCadastro(x.r,x.tipo)}))
+   .sort((a,b)=>a.st.grupo-b.st.grupo||String(a.r.nome).localeCompare(String(b.r.nome),"pt-BR"));
+  openModal(`<h2>✅ Verificação de cadastro</h2>
+  <p class="sub">Ordem: em andamento, concluído e, por último, quem não precisa de documento.
+  Pessoa (empregado/helper): W-4 e I-9 (a empresa emite o W-2). Subcontratado: W-9 e cópia do seguro da empresa (a empresa emite o 1099-NEC).
+  Clique no nome para abrir o card e completar.</p>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0">
+    <button class="tab ${!verificacaoFiltroTipo?"active":""}" type="button" onclick="verificacaoFiltroTipo='';openVerificacaoCadastro()">Todos</button>
+    <button class="tab ${verificacaoFiltroTipo==="pessoas"?"active":""}" type="button" onclick="verificacaoFiltroTipo='pessoas';openVerificacaoCadastro()">Só pessoas</button>
+    <button class="tab ${verificacaoFiltroTipo==="subcontratados"?"active":""}" type="button" onclick="verificacaoFiltroTipo='subcontratados';openVerificacaoCadastro()">Só subcontratados</button>
+  </div>
+  ${itens.length?itens.map(({r,tipo,rotulo,st})=>`
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:9px 0;border-top:1px solid var(--line)">
+    <div style="flex:1;min-width:240px">
+      <a href="#" onclick="${tipo==="pessoas"?"openPessoaForm":"openSubForm"}('${r.id}');return false"><strong>${esc(r.nome)}</strong></a>
+      <span class="hint"> · ${rotulo}</span>
+      <small style="display:block">${esc(st.detalhe)}</small>
+    </div>
+    <span class="cadastro-status ${st.grupo===0?"cadastro-andamento":"cadastro-ok"}">${st.grupo===0?"⚠️":"✅"} ${esc(st.rotulo)}</span>
+  </div>`).join(""):'<p class="hint">Nenhum cadastro aqui.</p>'}
+  <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
+}
+function camposVerificacao(rec,tipo){
+  const chk=(nome,rotulo,ajuda)=>`<div class="field"><label class="check">
+    <input type="checkbox" name="${nome}" ${rec[nome]?"checked":""}> ${rotulo}</label>
+    ${ajuda?`<span class="hint">${ajuda}</span>`:""}</div>`;
+  return `
+    ${field("Endereço","endereco",rec.endereco||"","text",'placeholder="rua, número, cidade, estado, CEP" autocomplete="off"')}
+    ${tipo==="pessoas"
+      ? chk("formulario_w4","Formulário W-4 entregue","Empregado/helper: imposto retido na folha.")
+        +chk("formulario_i9","Formulário I-9 conferido","Autorização para trabalhar nos EUA, com documento de identidade.")
+      : chk("formulario_w9","Formulário W-9 entregue","Dados fiscais do subcontratado (para o 1099-NEC).")
+        +chk("seguro_copia","Cópia do seguro da empresa recebida","Responsabilidade civil (general liability) e workers' comp, se tiver empregados.")}
+    ${chk("nao_precisa_nada","Não precisa de nada","Marcando, o cadastro fica concluído mesmo sem os dados.")}
+    ${chk("dados_suficientes","Dados que temos já são suficientes","Marcando, o cadastro fica concluído mesmo incompleto.")}`;
+}
+function aplicarCamposVerificacao(rec,v,tipo){
+  const campos=["endereco","nao_precisa_nada","dados_suficientes",
+    ...(tipo==="pessoas"?["formulario_w4","formulario_i9"]:["formulario_w9","seguro_copia"])];
+  for(const campo of campos){
+    const valor=campo==="endereco"?(v.endereco||"").trim():!!v[campo];
+    if(colunaExiste(tipo,campo)) rec[campo]=valor;
+    else if(valor){
+      alert("Para salvar a verificação de cadastro, rode primeiro o SQL supabase/lote5-restante-2026-12-29.sql no Supabase do Controle Innova Administrativo.");
+      return false;
+    }
+  }
+  return true;
 }
 function renderContatos(){
   const el=$("#contatosList"); if(!el) return;
@@ -1478,10 +1644,12 @@ async function juntarDuplicada(tabela,ficaId,saiId){
     // inteira e o card duplicado continuava na tela.
     const mesclado={...fica};
     const campos=tabela==="pessoas"
-      ? ["telefone","email","email_ponto","documento","funcao","data_inicio","observacoes"]
-      : ["telefone","email","documento","descricao","categoria","data_inicio"];
+      ? ["telefone","email","email_ponto","documento","endereco","funcao","data_inicio","observacoes"]
+      : ["telefone","email","documento","endereco","descricao","categoria","data_inicio"];
     for(const campo of campos)
       if(!mesclado[campo]&&sai[campo]&&(campo in fica||campo in sai)) mesclado[campo]=sai[campo];
+    for(const campo of ["nao_precisa_nada","dados_suficientes","formulario_w4","formulario_i9","formulario_w9","seguro_copia"])
+      if(sai[campo]&&campo in fica) mesclado[campo]=true;
     if(sai.precisa_ponto&&"precisa_ponto" in fica) mesclado.precisa_ponto=true;
     if(sai.no_grupo_whatsapp&&"no_grupo_whatsapp" in fica) mesclado.no_grupo_whatsapp=true;
     if(fica.aparece_semana===false&&sai.aparece_semana!==false&&"aparece_semana" in fica)
@@ -1912,6 +2080,7 @@ async function sincronizarLancamentos(){
       if(!bloqueado){
         for(const a of allocs){
           const obraAloc=obra(a.obra_id);
+          if((excluidos.lancamentos||[]).some(l=>l.alocacao_id===a.id&&l.data===dia)) continue;
           const jaExiste=(data.lancamentos||[]).some(l=>l.alocacao_id===a.id && l.data===dia);
           if(obraAloc && obraAloc.status!=="andamento" && !jaExiste) continue;
           const valorDia=a.valor_dia!=null?Number(a.valor_dia):valorPadraoDia(tabela,rec);
@@ -2088,6 +2257,123 @@ async function verificarArquivosOrfaos(){
   }catch(e){ el.innerHTML=`<p>⚠️ Não consegui verificar: ${esc(e.message||e)}</p>`; }
 }
 
+/* ---------- Lote 5: exclusão suave, papéis, carros, verificação ---------- */
+const TABELAS_EXCLUSAO_SUAVE=["obras","pessoas","subcontratados","lancamentos","alocacoes"];
+function ehPrincipal(){ return myRole==="dono"||myRole==="admin"; }
+function salvarExcluidosLocal(){
+  try{ localStorage.setItem("obra_excluidos_v1",JSON.stringify(excluidos)); }catch(e){}
+}
+/* Registro excluído some de TODOS os lugares (totais, baixas,
+   relatórios, Cash Flow, Semana): sai das listas visíveis e os
+   dependentes dele também. Continua no banco para restaurar. */
+function aplicarVisibilidadeExcluidos(){
+  excluidos={obras:[],pessoas:[],subcontratados:[],lancamentos:[],alocacoes:[]};
+  for(const t of TABELAS_EXCLUSAO_SUAVE){
+    excluidos[t]=(data[t]||[]).filter(r=>r.excluido_em);
+    data[t]=(data[t]||[]).filter(r=>!r.excluido_em);
+  }
+  const obrasFora=new Set(excluidos.obras.map(r=>r.id));
+  const pessoasFora=new Set(excluidos.pessoas.map(r=>r.id));
+  const subsFora=new Set(excluidos.subcontratados.map(r=>r.id));
+  const lancsFora=new Set(excluidos.lancamentos.map(r=>r.id));
+  const lancOculto=l=>lancsFora.has(l.id)||obrasFora.has(l.obra_id)
+    ||pessoasFora.has(l.pessoa_id)||subsFora.has(l.subcontratado_id);
+  const idsLancOcultos=new Set((data.lancamentos||[]).filter(lancOculto).map(l=>l.id));
+  data.lancamentos=(data.lancamentos||[]).filter(l=>!idsLancOcultos.has(l.id));
+  data.baixas=(data.baixas||[]).filter(b=>!idsLancOcultos.has(b.lancamento_id)&&!lancsFora.has(b.lancamento_id));
+  data.alocacoes=(data.alocacoes||[]).filter(a=>!obrasFora.has(a.obra_id)
+    &&!pessoasFora.has(a.pessoa_id)&&!subsFora.has(a.subcontratado_id));
+  data.bloqueios=(data.bloqueios||[]).filter(b=>!pessoasFora.has(b.pessoa_id)&&!subsFora.has(b.subcontratado_id));
+  data.lembretes=(data.lembretes||[]).filter(l=>!obrasFora.has(l.obra_id)
+    &&!pessoasFora.has(l.pessoa_id)&&!subsFora.has(l.subcontratado_id));
+  salvarExcluidosLocal();
+}
+function nomeRegistroExcluido(tabela,rec){
+  if(!rec) return "";
+  if(tabela==="lancamentos")
+    return (rec.tipo==="entrada"?"Entrada":"Saída")+" · "+(rec.categoria||"")
+      +(Number(rec.valor)>0?" · "+money(rec.valor):"")+(rec.descricao?" · "+rec.descricao:"");
+  return rec.nome||"";
+}
+async function excluirSuave(tabela,id,label){
+  const rec=(data[tabela]||[]).find(r=>r.id===id); if(!rec) return false;
+  if(supabaseClient && !currentUser){ alert("Faça login primeiro para alterar os dados."); return false; }
+  if(supabaseClient && currentUser && migrationPendingLote5){
+    alert("Para excluir com restauração pelo Histórico, rode primeiro o SQL supabase/lote5-restante-2026-12-29.sql no Supabase do Controle Innova Administrativo. Nada foi excluído.");
+    return false;
+  }
+  if(!canEdit()){ alert("Seu acesso é somente leitura (leitor): você pode ver tudo, mas não alterar nada."); return false; }
+  const nome=nomeRegistroExcluido(tabela,rec)||label;
+  const avisoObra=tabela==="obras"
+    ? "\n\n⚠️ Ao excluir, tudo referente a esta obra some dos totais, das baixas, dos relatórios e do Cash Flow. Mova os lançamentos para outras obras ou tudo será apagado da tela. Para voltar, restaure pelo Histórico."
+    : "\n\n⚠️ Ao excluir, some de todos os lugares (totais, baixas, relatórios e listas). Para voltar, restaure pelo Histórico.";
+  if(!confirm(`Excluir ${label}?\n\n${nome}${avisoObra}`)) return false;
+  const excluido={...rec,excluido_em:new Date().toISOString()};
+  if(supabaseClient && currentUser){
+    const {data:saved,error}=await supabaseClient.from(tabela)
+      .update({excluido_em:excluido.excluido_em}).eq("id",id).select().single();
+    if(error) throw error;
+    Object.assign(excluido,saved);
+    await loadHistorico();
+  }
+  data[tabela]=data[tabela].filter(r=>r.id!==id);
+  // Recoloca temporariamente para a funcao de visibilidade esconder
+  // tambem os dependentes (lancamentos/baixas/encaixes da obra etc.).
+  data[tabela].push(excluido);
+  aplicarVisibilidadeExcluidos();
+  if(!supabaseClient||!currentUser) saveLocal();
+  notice(`🗑️ <strong>${esc(nome)}</strong> excluído(a) da tela. Para voltar, abra o <strong>Histórico</strong> e clique em Restaurar.`,"ok");
+  render();
+  return true;
+}
+async function restaurarExcluido(tabela,id){
+  if(!canEdit()){ alert("Seu acesso é somente leitura (leitor)."); return; }
+  try{
+    if(supabaseClient && currentUser){
+      const recEx=(excluidos[tabela]||[]).find(r=>r.id===id);
+      const {error}=await supabaseClient.from(tabela)
+        .update({excluido_em:null}).eq("id",id);
+      if(error) throw error;
+      if(tabela==="lancamentos"&&recEx?.alocacao_id)
+        await supabaseClient.from("alocacoes").update({excluido_em:null}).eq("id",recEx.alocacao_id);
+      await loadFromSupabase();
+    }else{
+      const rec=(excluidos[tabela]||[]).find(r=>r.id===id);
+      if(rec){ delete rec.excluido_em; data[tabela].push(rec); }
+      aplicarVisibilidadeExcluidos(); saveLocal();
+    }
+    notice("✔ Restaurado: tudo voltou como estava, inclusive lançamentos e encaixes ligados.","ok");
+    render();
+  }catch(e){ alert("Erro ao restaurar: "+(e.message||e)); }
+}
+async function confirmarExclusaoDefinitiva(tabela,id){
+  if(!ehPrincipal()){ alert("Só o usuário principal (dono/admin) pode confirmar a exclusão definitiva."); return; }
+  const rec=(excluidos[tabela]||[]).find(r=>r.id===id);
+  const nome=nomeRegistroExcluido(tabela,rec);
+  if(!confirm(`Confirmar a exclusão definitiva de "${nome}"?\n\nApaga de verdade do banco de dados e do Histórico, sem volta.`)) return;
+  try{
+    if(supabaseClient && currentUser){
+      if(tabela==="lancamentos"&&rec?.arquivo_path)
+        await supabaseClient.storage.from("lancamentos").remove([rec.arquivo_path]).catch(()=>{});
+      const {error}=await supabaseClient.from(tabela).delete().eq("id",id);
+      if(error) throw error;
+      if(tabela==="lancamentos"&&rec?.alocacao_id)
+        await supabaseClient.from("alocacoes").delete().eq("id",rec.alocacao_id);
+      // Some tambem do Historico (inclusive a linha criada por esta exclusao).
+      const {error:errHist}=await supabaseClient.from("historico_alteracoes")
+        .delete().eq("owner_id",workspaceOwnerId).eq("tabela",tabela)
+        .or(`dados_novos->>id.eq.${id},dados_anteriores->>id.eq.${id}`);
+      if(errHist) throw new Error("Apagou do banco, mas não consegui apagar do Histórico: "+(errHist.message||errHist)+" Rode o SQL do lote 5 e confirme de novo pelo Histórico.");
+      await loadFromSupabase();
+    }else{
+      excluidos[tabela]=(excluidos[tabela]||[]).filter(r=>r.id!==id);
+      salvarExcluidosLocal(); saveLocal();
+    }
+    notice("🗑️ Exclusão definitiva confirmada: apagado do banco e do Histórico.","ok");
+    render();
+  }catch(e){ alert("Erro ao confirmar exclusão: "+(e.message||e)); }
+}
+
 /* ---------- Persistência: Supabase ou local ---------- */
 async function loadFromSupabase(){
   // Aceita convite pendente para o meu e-mail (liga o acesso à minha conta)
@@ -2107,7 +2393,7 @@ async function loadFromSupabase(){
   myRole=mine ? mine.papel : "dono";
   const todos=(tabela,ordem,asc=true)=>buscarTodos(()=>supabaseClient.from(tabela)
     .select("*").eq("owner_id",workspaceOwnerId).order(ordem,{ascending:asc}));
-  const [p,o,a,b,l,c,u,sub,env,ct,bx,tr,fech,lem]=await Promise.all([
+  const [p,o,a,b,l,c,u,sub,env,ct,bx,tr,fech,lem,car]=await Promise.all([
     todos("pessoas","nome"), todos("obras","data_inicio"),
     todos("alocacoes","data_inicio"), todos("bloqueios","data_inicio"),
     todos("lancamentos","data",false), todos("categorias_financeiras","nome"),
@@ -2115,7 +2401,7 @@ async function loadFromSupabase(){
     todos("subcontratados","nome"), todos("envios_whatsapp","created_at",false),
     todos("contas_bancarias","nome"), todos("baixas","data_baixa",false),
     todos("transferencias_contas","data",false), todos("fechadores","nome"),
-    todos("lembretes","data_lembrar")
+    todos("lembretes","data_lembrar"), todos("carros","nome")
   ]);
   const err=p.error||o.error||a.error;
   if(err) throw err;
@@ -2127,6 +2413,7 @@ async function loadFromSupabase(){
   migrationPendingCash=!!(ct.error||bx.error||tr.error);
   migrationPendingFechadores=!!fech.error;
   migrationPendingLembretes=!!lem.error;
+  migrationPendingLote5=!!car.error;
   data={pessoas:p.data||[],obras:o.data||[],alocacoes:a.data||[],
     bloqueios:b.error?[]:(b.data||[]),
     lancamentos:l.error?[]:(l.data||[]),
@@ -2137,7 +2424,9 @@ async function loadFromSupabase(){
     baixas:bx.error?[]:(bx.data||[]),
     transferencias_contas:tr.error?[]:(tr.data||[]),
     fechadores:fech.error?[]:(fech.data||[]),
-    lembretes:lem.error?[]:(lem.data||[])};
+    lembretes:lem.error?[]:(lem.data||[]),
+    carros:car.error?[]:(car.data||[])};
+  aplicarVisibilidadeExcluidos();
   const warnings=[];
   if(b.error) warnings.push("para usar <strong>bloqueio de dia</strong> e <strong>períodos na alocação</strong>, rode <code>supabase/atualizacao-bloqueios-e-horarios.sql</code>");
   if(l.error||c.error) warnings.push("para usar a <strong>Movimentação</strong> e a <strong>hora extra</strong>, rode <code>supabase/atualizacao-financeiro-e-hora-extra.sql</code>");
@@ -2146,6 +2435,7 @@ async function loadFromSupabase(){
   else if(env.error) warnings.push("para o <strong>WhatsApp lembrar quem já foi avisado</strong> (e perguntar ao alterar o local), rode de novo <code>supabase/atualizacao-periodos-e-subcontratados.sql</code>");
   if(ct.error||bx.error||tr.error) warnings.push("para <strong>Conta Cash Flow, categoria, data de início e relatórios</strong>, rode <code>supabase/atualizacao-cashflow-e-relatorios.sql</code>");
   if(lem.error) warnings.push("para usar <strong>Contatos (só registro) e Lembretes</strong>, rode <code>supabase/atualizacao-contatos-lembretes.sql</code>");
+  if(car.error) warnings.push("para <strong>carros cadastrados, exclusão com restauração e verificação de cadastro</strong>, rode <code>supabase/lote5-restante-2026-12-29.sql</code>");
   if(warnings.length){
     notice("⚠️ Falta ativar no banco: "+warnings.join("; ")+" no SQL Editor do Supabase e recarregue a página.","err");
   }
@@ -2169,6 +2459,8 @@ async function persist(table, record, opts={}){
   }
   if(supabaseClient && currentUser){
     if(!canEdit()) throw new Error("Seu acesso é somente leitura (leitor). Peça ao dono para mudar seu papel para editor.");
+    if(table==="equipe_membros"&&!ehPrincipal())
+      throw new Error("Editor não inclui nem exclui acessos: só o usuário principal (dono/admin) gerencia a equipe.");
     const payload={...record, owner_id:workspaceOwnerId||currentUser.id};
     // arquivo_nome e NOT NULL no banco: campo de arquivo nulo nao vai no
     // payload (omitido, o banco usa o padrao) — enviar null derruba o insert.
@@ -2235,6 +2527,11 @@ async function removeRecord(table,id){
     overlaps(a.data_inicio,a.data_fim,removidoBloqueio.data_inicio,removidoBloqueio.data_fim)));
 }
 async function deleteRecord(table,id,label){
+  if(TABELAS_EXCLUSAO_SUAVE.includes(table)){
+    try{ await excluirSuave(table,id,label); }
+    catch(e){ console.error(e); notice("Não consegui excluir: "+esc(e.message||e),"err"); }
+    return;
+  }
   if(supabaseClient && !currentUser){ alert("Faça login primeiro para alterar os dados do Supabase."); return; }
   if(!confirm(`Excluir ${label}? Essa ação não pode ser desfeita.`)) return;
   try{ await removeRecord(table,id); notice("Registro excluído.","ok"); render(); }
@@ -2242,7 +2539,7 @@ async function deleteRecord(table,id,label){
 }
 
 /* ---------- Equipe e histórico ---------- */
-const PAPEL={dono:"Dono",admin:"Admin — gerencia acessos e edita",editor:"Editor — vê e edita",leitor:"Leitor — só vê"};
+const PAPEL={dono:"Principal (dono) — faz tudo",admin:"Admin — gerencia acessos e edita",editor:"Editor — altera tudo, sem gerenciar acessos",leitor:"Leitor — lê tudo, não altera nada"};
 /* ---------- Quem fechou a obra / overhead por competência ---------- */
 function fechador(id){ return (data.fechadores||[]).find(x=>x.id===id); }
 function percentualOverheadCompetencia(comp){
@@ -2267,7 +2564,7 @@ function renderFechadores(){
   if(supabaseClient && currentUser && migrationPendingFechadores){
     el.innerHTML=`<div class="empty"><h3>Falta ativar “Quem fecha obra” no banco</h3>
       <p>Rode de novo o arquivo <code>supabase/atualizacao-cashflow-e-relatorios.sql</code>
-      no SQL Editor do Supabase (projeto do Controle de Obra) e recarregue a página.</p></div>`;
+      no SQL Editor do Supabase (projeto do Controle Innova Administrativo) e recarregue a página.</p></div>`;
     return;
   }
   const lista=(data.fechadores||[]).filter(x=>x.ativo!==false);
@@ -2369,16 +2666,18 @@ async function sincronizarPonto(avisar){
     if(errLocais) throw errLocais;
     // Locais antigos saem: ficam só os endereços das obras em andamento
     // (mais "Local nao encontrado", que o funcionário usa quando não acha).
-    const desejados=new Set([...enderecos,"Local nao encontrado"].map(x=>x.toLowerCase()));
+    const desejados=new Map([...enderecos,"Local nao encontrado"]
+      .map(x=>[chaveCanonica(x),x]));
     for(const local of locais||[]){
-      if(!desejados.has(local.nome.toLowerCase())){
+      // Grafia diferente do endereco da obra: sai e entra a certa.
+      if(desejados.get(chaveCanonica(local.nome))!==local.nome){
         const {error}=await clientePonto().from("locais").delete().eq("nome",local.nome);
         if(error) throw error;
       }
     }
-    const existentes=new Set((locais||[]).map(l=>l.nome.toLowerCase()));
+    const existentes=new Set((locais||[]).map(l=>l.nome));
     for(const nome of [...enderecos,"Local nao encontrado"]){
-      if(!existentes.has(nome.toLowerCase())){
+      if(!existentes.has(nome)){
         const {error}=await clientePonto().from("locais").insert({nome});
         if(error && !/duplicate|unique/i.test(error.message||"")) throw error;
       }
@@ -2472,7 +2771,19 @@ function renderPonto(){
     return !pontosCache.some(r=>
       r.email_funcionario.toLowerCase()===(p.email_ponto||"").toLowerCase()&&r.tipo==="Entrada");
   }) : [];
+  const enderecosObras=new Set(data.obras.filter(o=>!isOverhead(o)).map(o=>chaveCanonica(enderecoObra(o))).filter(Boolean));
+  const locaisEstranhos=[...new Set(pontosCache.map(r=>r.local_trabalho).filter(Boolean))]
+    .filter(local=>chaveCanonica(local)!=="local nao encontrado"&&!enderecosObras.has(chaveCanonica(local)));
+  const emailsSemPessoa=[...new Set(pontosCache.map(r=>r.email_funcionario).filter(Boolean))]
+    .filter(email=>!pessoaPorEmailPonto(email));
+  const ocorrenciasPonto=[
+    ...locaisEstranhos.map(local=>`📍 Local com grafia diferente do endereço da obra: <strong>${esc(local)}</strong>`),
+    ...emailsSemPessoa.map(email=>`✉️ E-mail de ponto sem pessoa correspondente no cadastro: <strong>${esc(email)}</strong>`)
+  ];
   el.innerHTML=`
+  ${ocorrenciasPonto.length?`<div class="relatorio" style="margin:14px 16px 0">
+    <p><strong>⚠️ Ocorrências para conferir</strong> <span class="hint">(nada foi corrigido automaticamente: mostre ao Anderson, ele decide)</span></p>
+    ${ocorrenciasPonto.map(o=>`<p>${o}</p>`).join("")}</div>`:""}
   ${faltaram.length?`<div class="relatorio" style="margin:14px 16px 0">
     <p>⚠️ <strong>Sem entrada em ${fmt(diaInicio)}:</strong> ${faltaram.map(p=>esc(p.nome)).join(", ")}</p></div>`:""}
   <div class="relatorio" style="margin:14px 16px 16px">
@@ -2545,18 +2856,24 @@ async function apagarPonto(id){
 
 function renderEquipe(){
   const el=$("#equipeList"); if(!el) return;
+  for(const id of ["#inviteBtn","#createMemberBtn"]){
+    const b=$(id); if(b) b.style.display=ehPrincipal()?"":"none";
+  }
   if(!supabaseClient || !currentUser){
     el.innerHTML=`<div class="empty"><h3>Faça login para gerenciar acessos</h3>
       <p>O compartilhamento funciona com o Supabase conectado e você logado.</p></div>`;
     return;
   }
-  const isOwner=myRole==="dono"||myRole==="admin";
+  const isOwner=ehPrincipal();
   const rows=members.filter(m=>m.owner_id===workspaceOwnerId);
   el.innerHTML=`<div class="grid">
     ${htmlEspacoBanco()}
     <article class="card"><h3>👑 ${myRole==="dono"?"Você (dono dos dados)":"Dados compartilhados com você"}</h3>
       <p>${esc(currentUser.email||"")} · seu papel: <strong>${esc(PAPEL[myRole]||myRole)}</strong></p>
-      <p>${myRole==="dono"?"Convide o e-mail de quem vai trabalhar com você, ou cadastre a pessoa você mesmo com uma senha temporária (botão + Cadastrar pessoa). Ao entrar, ela vê os mesmos dados e pode alterar a senha.":"Você está vendo os dados compartilhados pelo dono. Suas alterações ficam registradas no histórico com seu e-mail."}</p>
+      <p>${myRole==="dono"?"Convide o e-mail de quem vai trabalhar com você, ou cadastre a pessoa você mesmo com uma senha temporária (botão + Cadastrar pessoa). Ao entrar, ela vê os mesmos dados e pode alterar a senha."
+        :myRole==="leitor"?"Seu acesso é de leitura: você pode ver tudo, inclusive relatórios e filtros, mas não alterar nada."
+        :myRole==="editor"?"Você pode alterar tudo e cada alteração fica registrada no histórico com seu e-mail. Incluir ou excluir acessos é só do usuário principal."
+        :"Você gerencia acessos e edita; alterações ficam registradas no histórico."}</p>
     </article>
     ${rows.map(m=>`<article class="card">
       <h3>${m.member_user_id?"✅":"⏳"} ${esc(m.member_email)}</h3>
@@ -2568,7 +2885,7 @@ function renderEquipe(){
 }
 function openInviteForm(){
   if(!supabaseClient || !currentUser){ alert("Faça login primeiro."); openAuth(); return; }
-  if(!(myRole==="dono"||myRole==="admin")){ alert("Só o dono ou um admin pode convidar."); return; }
+  if(!ehPrincipal()){ alert("Só o usuário principal (dono/admin) pode convidar. Editor não inclui acessos."); return; }
   openModal(`<h2>Convidar para a equipe</h2>
   <p class="sub">A pessoa cria a conta dela neste mesmo endereço do app, usando este e-mail. Ao entrar, ela passa a ver os mesmos dados que você.</p>
   <form id="inviteForm"><div class="form">
@@ -2612,7 +2929,7 @@ function gerarSenhaTemporaria(){
    Usa um cliente separado para não derrubar o login de quem cadastra. */
 function openCreateMemberForm(){
   if(!supabaseClient || !currentUser){ alert("Faça login primeiro."); openAuth(); return; }
-  if(!(myRole==="dono"||myRole==="admin")){ alert("Só o dono ou um admin pode cadastrar pessoas."); return; }
+  if(!ehPrincipal()){ alert("Só o usuário principal (dono/admin) pode cadastrar pessoas. Editor não inclui acessos."); return; }
   openModal(`<h2>Cadastrar pessoa da equipe</h2>
   <p class="sub">Use o e-mail que a pessoa forneceu e crie uma senha temporária.
   Depois você envia a senha para ela; ao entrar no app, ela altera a senha em
@@ -2666,7 +2983,7 @@ function openCreateMemberForm(){
         : await supabaseClient.from("equipe_membros").insert(registro);
       if(errMembro) throw errMembro;
       await loadFromSupabase(); render();
-      const mensagem=`Olá! Cadastrei você no Controle de Obra.\n`+
+      const mensagem=`Olá! Cadastrei você no Controle Innova Administrativo.\n`+
         `Endereço: ${location.origin}${location.pathname}\n`+
         `E-mail: ${email}\nSenha temporária: ${senha}\n`+
         `Depois de entrar, troque a senha em Acesso da equipe > Alterar minha senha.`;
@@ -2713,6 +3030,7 @@ function openChangePasswordForm(){
   };
 }
 async function removeMember(id,email){
+  if(!ehPrincipal()){ alert("Só o usuário principal (dono/admin) pode excluir acessos."); return; }
   if(!confirm(`Remover o acesso de ${email}? A pessoa deixa de ver os dados compartilhados.`)) return;
   try{
     const {error}=await supabaseClient.from("equipe_membros").delete().eq("id",id);
@@ -2732,6 +3050,10 @@ function renderHistorico(){
   const ACAO={insert:"➕ criou",update:"✏️ editou",delete:"🗑️ excluiu"};
   const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"alocação",equipe_membros:"acesso da equipe",bloqueios:"bloqueio de dia",lancamentos:"lançamento",categorias_financeiras:"categoria",subcontratados:"subcontratado",baixas:"baixa",contas_bancarias:"conta",transferencias_contas:"transferência entre contas",lembretes:"lembrete",fechadores:"quem fecha obra"};
   const visiveis=historico.slice(0,historicoMostrar);
+  const ultimaExclusao=new Set();
+  for(const t of TABELAS_EXCLUSAO_SUAVE)
+    for(const r of excluidos[t]||[]) ultimaExclusao.add(t+":"+r.id);
+  const jaMostrouExclusao=new Set();
   el.innerHTML=`<div style="padding:8px 16px 16px">
   <p class="hint">Mostrando ${visiveis.length} de ${historico.length} registro(s), mais recentes primeiro.</p>
   ${visiveis.map(h=>{
@@ -2745,10 +3067,21 @@ function renderHistorico(){
       ? `${money(dados.valor)} · ${contaNome(dados.conta_origem_id)||"—"} → ${contaNome(dados.conta_destino_id)||"—"}${dados.motivo?" · "+dados.motivo:""}`
       : (dados.nome||dados.member_email||dados.motivo||dados.texto||"");
     const quando=new Date(h.created_at).toLocaleString("pt-BR");
-    return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:11px 4px;border-bottom:1px solid var(--line)">
+    const recId=(h.dados_novos||h.dados_anteriores||{}).id;
+    const chaveEx=h.tabela+":"+recId;
+    const ehExclusaoSuave=TABELAS_EXCLUSAO_SUAVE.includes(h.tabela)
+      &&h.dados_novos?.excluido_em&&ultimaExclusao.has(chaveEx)
+      &&!jaMostrouExclusao.has(chaveEx);
+    if(ehExclusaoSuave) jaMostrouExclusao.add(chaveEx);
+    const rotuloAcao=ehExclusaoSuave?"🗑️ excluiu":(ACAO[h.acao]||h.acao);
+    const botoes=ehExclusaoSuave?`<span style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn small primary" type="button" onclick="restaurarExcluido('${h.tabela}','${recId}')">↩️ Restaurar</button>
+      ${ehPrincipal()?`<button class="btn small danger" type="button" onclick="confirmarExclusaoDefinitiva('${h.tabela}','${recId}')">Confirmar exclusão</button>`:""}
+      </span>`:"";
+    return `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:11px 4px;border-bottom:1px solid var(--line)">
       <span style="min-width:190px;color:var(--muted);font-size:13.5px">${esc(quando)}</span>
-      <span><strong>${esc(h.usuario_email||"usuário")}</strong> ${esc(ACAO[h.acao]||h.acao)}
-      ${esc(TABELA[h.tabela]||h.tabela)}${nome?` — <strong>${esc(nome)}</strong>`:""}</span></div>`;
+      <span><strong>${esc(h.usuario_email||"usuário")}</strong> ${esc(rotuloAcao)}
+      ${esc(TABELA[h.tabela]||h.tabela)}${nome?` — <strong>${esc(nome)}</strong>`:""}${ehExclusaoSuave?' <span class="hint">(some dos totais e das baixas; restaurar traz tudo de volta)</span>':""}</span>${botoes}</div>`;
   }).join("")}
   ${historico.length>visiveis.length?`<div style="padding:12px 0"><button class="btn" type="button" onclick="historicoMostrar+=100;renderHistorico()">Ver mais (faltam ${historico.length-visiveis.length})</button></div>`:""}
   </div>`;
@@ -2936,6 +3269,8 @@ function ehReceitaObra(l){
 // Retorna {acao,detalhe}; erro de gravacao sobe para quem chamou mostrar.
 async function sincronizarReceitaObra(o){
   if(!o||isOverhead(o)) return {acao:"ok"};
+  if((excluidos.lancamentos||[]).some(l=>l.obra_id===o.id&&l.descricao===DESCRICAO_RECEITA_OBRA))
+    return {acao:"excluida",detalhe:"receita automática excluída; restaure pelo Histórico"};
   const valor=Math.round(Number(o.valor||0)*100)/100;
   const lancsObra=(data.lancamentos||[]).filter(l=>l.obra_id===o.id);
   const receitas=lancsObra.filter(ehReceitaObra);
@@ -3102,7 +3437,7 @@ function renderCashFlow(){
   if(supabaseClient && currentUser && migrationPendingCash){
     el.innerHTML=`<div class="empty"><h3>Falta ativar a Conta Cash Flow no banco</h3>
       <p>Rode o arquivo <code>supabase/atualizacao-cashflow-e-relatorios.sql</code>
-      no SQL Editor do Supabase (projeto do Controle de Obra) e recarregue a página.</p></div>`;
+      no SQL Editor do Supabase (projeto do Controle Innova Administrativo) e recarregue a página.</p></div>`;
     return;
   }
   const contas=(data.contas_bancarias||[]).filter(c=>c.ativo!==false);
@@ -3472,7 +3807,7 @@ function openUltimos(manter){ if(!manter) ultimosMostrar=80;
 function openBuscaGlobal(){
   openModal(`<h2>🔎 Busca global</h2>
   <p class="sub">Nome, valor, descrição, obra ou categoria — acha o lançamento em qualquer lugar.</p>
-  <input id="buscaGlobal" type="search" placeholder="Ex.: Carlos, 320, Frost Hill, dumpster…"
+  <input id="buscaGlobal" type="search" name="busca-global" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="Ex.: Carlos, 320, Frost Hill, dumpster…"
     style="width:100%;padding:10px;font-size:16px" oninput="renderBuscaGlobal(this.value)">
   <div id="buscaGlobalResultados" style="margin-top:10px"></div>
   <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
@@ -4144,7 +4479,7 @@ function htmlFiltrosRel(){
   const pessoasDisp=[...pessoasDispMap.entries()]
     .map(([valor,rotulo])=>({valor,rotulo}))
     .sort((a,b)=>a.rotulo.localeCompare(b.rotulo,"pt-BR"));
-  const carrosDisp=[...new Set((data.lancamentos||[]).map(l=>nomeCarro(l.carro)).filter(Boolean))].sort();
+  const carrosDisp=listaCarros();
   const catsDisp=[...new Set((data.lancamentos||[]).filter(l=>!ehTransferencia(l))
     .map(l=>categoriaCanonica(l.categoria)).filter(Boolean))].sort();
   const multi=(campo,rotulo,opcoes,conjunto,rotuloOpcao)=>`
@@ -4167,7 +4502,8 @@ function htmlFiltrosRel(){
       : "Competência "+ini+" até "+fim);
   return `<div class="relatorio" style="margin:14px 16px 0">
     <p style="font-size:15px;margin:0"><strong>🔎 Filtros (valem para todos os relatórios)</strong>
-    <span class="hint">período atual: <strong>${esc(rotuloPeriodo)}</strong> · competência de/até fica no topo da aba</span></p>
+    <span class="hint">período atual: <strong>${esc(rotuloPeriodo)}</strong> · competência de/até fica no topo da aba</span>
+    <button class="btn btn-limpar-filtros" type="button" style="float:right" onclick="limparFiltrosRel()">✕ Limpar filtros</button></p>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0">
       ${[["semana-passada","Semana passada"],["semana-atual","Esta semana"],["semana-proxima","Próxima semana"],
          ["mes-passado","Mês passado"],["mes-atual","Este mês"],["mes-proximo","Próximo mês"],
@@ -4197,10 +4533,9 @@ function htmlFiltrosRel(){
           <option value="baixado" ${relFiltro.situacao==="baixado"?"selected":""}>✅ Baixado</option>
         </select></div>
       <div class="field" style="margin:0;min-width:200px;flex:1"><label>Buscar texto</label>
-        <input id="relBusca" type="search" placeholder="Nome, valor, descrição…"
+        <input id="relBusca" type="search" name="busca-relatorios" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="Nome, valor, descrição…"
           value="${esc(relFiltro.busca)}"
           oninput="relFiltro.busca=this.value;renderRelatorios()"></div>
-      <button class="btn" type="button" onclick="limparFiltrosRel()">✕ Limpar filtros</button>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:start;margin-top:10px">
       ${multi("obras","Obras (uma ou várias)",
@@ -4439,7 +4774,7 @@ function renderRelatorios(){
 
   /* ----- Comparativo mês a mês / ano a ano + gráficos ----- */
   const htmlComparativo=()=>{
-    const base=lancsFiltradosRel({ignorarPeriodo:true});
+    const base=lancs;
     const grupos=agruparPorPeriodo(base,relComparativoModo);
     const ultimos=relComparativoModo==="mes"?grupos.slice(-12):grupos;
     const porCat=new Map();
@@ -4451,7 +4786,7 @@ function renderRelatorios(){
     const totCat=cats.reduce((t,x)=>t+x[1],0);
     return `<div class="relatorio" style="margin:14px 16px 16px">
     <p style="font-size:15px"><strong>⚖️ Comparativo por ${relComparativoModo==="mes"?"mês":"ano"}</strong>
-    <span class="hint">(todos os ${relComparativoModo==="mes"?"meses":"anos"} com lançamento, respeitando os demais filtros; variação contra o período anterior)</span></p>
+    <span class="hint">(respeitando todos os filtros acima, inclusive o período; variação contra o período anterior)</span></p>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">
       <button class="tab ${relComparativoModo==="mes"?"active":""}" type="button"
         onclick="relComparativoModo='mes';renderRelatorios()">Por mês</button>
@@ -4600,9 +4935,8 @@ function renderRelatorios(){
 
   /* ----- Material por obra ----- */
   const htmlMaterial=()=>{
-    const linhas=obrasOrdenadas.filter(o=>!isOverhead(o))
-      .filter(o=>!obrasFiltroRel.size||obrasFiltroRel.has(o.id))
-      .filter(o=>!relFiltro.busca||semAcento(o.nome).includes(semAcento(relFiltro.busca)))
+    const obrasComMaterial=new Set(lancs.filter(l=>ehMaterial(l)).map(l=>l.obra_id));
+    const linhas=obrasOrdenadas.filter(o=>!isOverhead(o)&&obrasComMaterial.has(o.id))
       .map(o=>({o,...materialObra(o)}))
       .filter(x=>x.material>0.004);
     const totMaterial=linhas.reduce((t,x)=>t+x.material,0);
@@ -4636,12 +4970,18 @@ function renderRelatorios(){
     <p>⬆️ Entradas de transferência ${money(ent)} · ⬇️ Saídas de transferência ${money(sai)} · ${lista.length} registro(s)</p>
     ${lista.map(l=>linhaLancRel(l)).join("")
       ||'<p class="hint">Nenhuma transferência nesses filtros.</p>'}
-    ${(data.transferencias_contas||[]).length?`<p style="font-size:15px;margin-top:16px"><strong>⇄ Transferências entre contas (Cash Flow)</strong></p>
-    ${[...(data.transferencias_contas||[])].sort(ordemCronologicaAsc("data")).map(t=>{
+    ${(()=>{const trs=(data.transferencias_contas||[]).filter(t=>{
+      if(relFiltro.dataIni&&t.data<relFiltro.dataIni) return false;
+      if(relFiltro.dataFim&&t.data>relFiltro.dataFim) return false;
+      if(!relFiltro.dataIni&&!relFiltro.dataFim){const {ini,fim}=periodoCompRel();const mes=String(t.data||"").slice(0,7);if(ini&&mes<ini)return false;if(fim&&mes>fim)return false;}
+      if(relFiltro.busca&&!semAcento((t.descricao||"")+" "+t.valor).includes(semAcento(relFiltro.busca))) return false;
+      return true;});
+      return trs.length?`<p style="font-size:15px;margin-top:16px"><strong>⇄ Transferências entre contas (Cash Flow)</strong></p>
+    ${[...trs].sort(ordemCronologicaAsc("data")).map(t=>{
       const o=(data.contas_bancarias||[]).find(x=>x.id===t.conta_origem_id);
       const d=(data.contas_bancarias||[]).find(x=>x.id===t.conta_destino_id);
       return `<div style="padding:8px 0;border-top:1px solid var(--line)"><strong>${money(t.valor)}</strong> de ${esc(o?o.nome:"—")} para ${esc(d?d.nome:"—")} em ${fmt(t.data)}${t.descricao?" — "+esc(t.descricao):""}</div>`;
-    }).join("")}`:""}
+    }).join("")}`:"";})()}
     </div>`;
   };
 
@@ -4679,6 +5019,7 @@ function renderRelatorios(){
   ${relatorioAtivo==="material"?htmlMaterial():""}
   ${relatorioAtivo==="transferencias"?htmlTransferencias():""}`;
   restaurarFocoBusca("relBusca",focoBusca);
+  melhorarFiltrosBuscaveis(el);
 }
 
 function alternarFiltroTipo(tipo,marcado){
@@ -4844,7 +5185,7 @@ async function openMovimentacaoForm(id=null){
         <button class="btn primary" id="movSalvarCategoriaBtn" type="button">Cadastrar categoria</button>
       </div></div>
     <div class="field"><label for="f_mov_valor">Valor (US$)</label>
-      <input id="f_mov_valor" name="valor" type="number" min="0" step="0.01" inputmode="decimal"
+      <input id="f_mov_valor" name="valor" type="number" min="0.01" step="0.01" inputmode="decimal" required
         value="${atual&&Number(atual.valor)>0?Number(atual.valor):""}" placeholder="0.00"></div>
     <div class="field"><label for="f_mov_pessoa">Pessoa (opcional)</label>
       <select id="f_mov_pessoa" name="pessoa_id">
@@ -4891,11 +5232,10 @@ async function openMovimentacaoForm(id=null){
     <div class="field"><label for="f_mov_carro">Carro</label>
       <select id="f_mov_carro" name="carro">
         <option value="">— sem carro —</option>
-        ${[...new Set(["Ford Transit 150","Ford Transit 250","Ford Transit 350","Chevrolet Silverado",
-          ...(data.lancamentos||[]).map(l=>nomeCarro(l.carro)).filter(Boolean)])].sort()
+        ${[...new Set([...listaCarros(),nomeCarro(atual?.carro)].filter(Boolean))].sort()
           .map(c=>`<option value="${esc(c)}" ${c===nomeCarro(atual?.carro)?"selected":""}>${esc(c)}</option>`).join("")}
       </select>
-      <span class="hint">Para saber quanto cada carro está gastando.</span></div>
+      <span class="hint">Lista oficial de Contatos → 🚐 Carros. Para saber quanto cada carro está gastando.</span></div>
     <div class="field full"><label for="f_mov_descricao">Descrição</label>
       <input id="f_mov_descricao" name="descricao" value="${esc(atual?.descricao||"")}"
         placeholder="Ex.: diária do Carlos, material, recebimento do cliente…"></div>
@@ -4980,6 +5320,11 @@ async function openMovimentacaoForm(id=null){
     if(!v.obra_id){ alert("Escolha Overhead ou uma obra."); return; }
     const obraLanc=obra(v.obra_id);
     if(!categoria){ alert("Escolha ou cadastre uma categoria."); return; }
+    const valorDigitado=Number(String(v.valor||"").replace(",","."));
+    if(!(valorDigitado>0)){
+      alert("Lançamento precisa de valor maior que zero. (Só o lançamento automático do valor da obra pode nascer zerado, até colocarem o valor na obra.)");
+      $("#f_mov_valor")?.focus(); return;
+    }
     if(v.ja_baixar && !v.baixa_conta_id){
       alert("Escolha a conta da baixa ou desmarque \"Já baixar este lançamento ao salvar\".");
       return;
@@ -5118,6 +5463,33 @@ async function openMovimentacaoForm(id=null){
     }
   };
 }
+async function excluirSuaveSemConfirmarLancamento(l,alocacaoLigada){
+  if(!canEdit()){ alert("Seu acesso é somente leitura (leitor)."); return false; }
+  const excluido={...l,excluido_em:new Date().toISOString()};
+  if(supabaseClient && currentUser){
+    const {data:saved,error}=await supabaseClient.from("lancamentos")
+      .update({excluido_em:excluido.excluido_em}).eq("id",l.id).select().single();
+    if(error) throw error;
+    Object.assign(excluido,saved);
+    if(alocacaoLigada){
+      const {error:errAloc}=await supabaseClient.from("alocacoes")
+        .update({excluido_em:excluido.excluido_em}).eq("id",alocacaoLigada.id);
+      if(errAloc) throw errAloc;
+    }
+    await loadHistorico();
+  }
+  data.lancamentos=(data.lancamentos||[]).filter(x=>x.id!==l.id);
+  data.lancamentos.push(excluido);
+  aplicarVisibilidadeExcluidos();
+  if(alocacaoLigada){
+    data.alocacoes=data.alocacoes.filter(a=>a.id!==alocacaoLigada.id);
+    data.alocacoes.push({...alocacaoLigada,excluido_em:excluido.excluido_em});
+    aplicarVisibilidadeExcluidos();
+  }
+  if(!supabaseClient||!currentUser) saveLocal();
+  notice("🗑️ Lançamento excluído da tela. Para voltar, abra o <strong>Histórico</strong> e clique em Restaurar.","ok");
+  return true;
+}
 async function deleteLancamento(id){
   const l=(data.lancamentos||[]).find(x=>x.id===id);
   if(!l) return;
@@ -5125,13 +5497,21 @@ async function deleteLancamento(id){
   if(alocacaoLigada && Number(l.valor_baixado||0)>0.004){
     alert("Este lançamento veio de um encaixe e já tem baixa. Desfaça a baixa no Conta Cash Flow antes de excluir."); return;
   }
+  if(supabaseClient && currentUser && migrationPendingLote5){
+    alert("Para excluir com restauração pelo Histórico, rode primeiro o SQL supabase/lote5-restante-2026-12-29.sql no Supabase do Controle Innova Administrativo. Nada foi excluído.");
+    return;
+  }
   if(!confirm("Excluir este registro?\n\n"+
     `${l.tipo==="entrada"?"Entrada":"Saída"} · ${l.categoria} · ${fmt(l.data)} · ${obra(l.obra_id)?.nome||""}`+
     (l.descricao?"\n"+l.descricao:"")+
-    (l.arquivo_path?`\n📎 ${l.arquivo_nome||"comprovante"} — o arquivo também será apagado do banco para liberar espaço.`:"")+
-    (alocacaoLigada?`\n\n⚠️ Este lançamento nasceu do encaixe de ${pessoa(alocacaoLigada.pessoa_id)?.nome||subcontratado(alocacaoLigada.subcontratado_id)?.nome||"—"} em ${fmt(alocacaoLigada.data_inicio)} na Semana da equipe. Excluir aqui também exclui o encaixe lá.`:"")+
-    "\n\nSobra só o texto no Histórico, com quem salvou e quem excluiu.")) return;
+    (l.arquivo_path?`\n📎 ${l.arquivo_nome||"comprovante"} — o arquivo fica guardado para a restauração e só apaga na exclusão definitiva.`:"")+
+    (alocacaoLigada?`\n\n⚠️ Este lançamento nasceu do encaixe de ${pessoa(alocacaoLigada.pessoa_id)?.nome||subcontratado(alocacaoLigada.subcontratado_id)?.nome||"—"} em ${fmt(alocacaoLigada.data_inicio)} na Semana da equipe. Ao excluir, o encaixe também some da tela; restaurar pelo Histórico traz os dois de volta.`:"")+
+    "\n\nSome de todos os lugares (totais, baixas e relatórios), mas continua no banco: restaure pelo Histórico se foi engano.")) return;
   try{
+    const ok=await excluirSuaveSemConfirmarLancamento(l,alocacaoLigada);
+    if(!ok) return;
+    render();
+    return;
     await removeRecord("lancamentos",id);
     if(alocacaoLigada) await removeRecord("alocacoes",alocacaoLigada.id);
     if(l.valor_extra && !migrationPendingPacote){
@@ -5193,6 +5573,7 @@ function openPessoaForm(id=null,tipoNovo=null){
       <span class="hint">Marcado, o app confere se o ponto foi batido e se o local bate com o encaixe do dia.</span></div>
     <div class="field"><label class="check"><input type="checkbox" name="no_grupo_whatsapp" ${p.no_grupo_whatsapp?"checked":""} ${supabaseClient&&currentUser&&migrationPendingWhats?"disabled":""}> Participante do grupo do WhatsApp</label>
       <span class="hint">${supabaseClient&&currentUser&&migrationPendingWhats?"Rode de novo o SQL de períodos/subcontratados para liberar esta caixinha.":"Só quem estiver marcado entra na mensagem “Escala no grupo” da Semana."}</span></div>
+    ${camposVerificacao(p,"pessoas")}
     <div class="field full"><label for="f_observacoes">Observações</label>
       <textarea id="f_observacoes" name="observacoes">${esc(p.observacoes||"")}</textarea></div>
   </div><div class="modal-actions">
@@ -5215,18 +5596,19 @@ function openPessoaForm(id=null,tipoNovo=null){
       }
       if(colunaExiste("pessoas","email")) recPessoa.email=(v.email||"").trim().toLowerCase();
       else if((v.email||"").trim()){
-        alert("Para salvar o e-mail no card, rode primeiro o SQL supabase/lote3-confirmacoes-2026-12-29.sql no Supabase do Controle de Obra.");
+        alert("Para salvar o e-mail no card, rode primeiro o SQL supabase/lote3-confirmacoes-2026-12-29.sql no Supabase do Controle Innova Administrativo.");
         return;
       }
       if(colunaExiste("pessoas","documento")) recPessoa.documento=(v.documento||"").trim();
       else if((v.documento||"").trim()){
-        alert("Para salvar o documento no card, rode primeiro o SQL supabase/lote2-duplicidades-2026-12-29.sql no Supabase do Controle de Obra.");
+        alert("Para salvar o documento no card, rode primeiro o SQL supabase/lote2-duplicidades-2026-12-29.sql no Supabase do Controle Innova Administrativo.");
         return;
       }
       // Aviso de duplicado: mesmo nome/grafia parecida ou mesmo e-mail do ponto.
       const dupEmail=recPessoa.email_ponto&&data.pessoas.some(x=>x.id!==recPessoa.id
         &&String(x.email_ponto||"").toLowerCase()===recPessoa.email_ponto);
       if(dupEmail){ alert("Já existe outra pessoa com esse e-mail do Registro de Ponto. O ponto usa o e-mail para saber quem é quem, então ele precisa ser único."); return; }
+      if(!aplicarCamposVerificacao(recPessoa,v,"pessoas")) return;
       const dupNome=!id&&data.pessoas.some(x=>chaveCanonica(x.nome)===chaveCanonica(recPessoa.nome)
         ||paresDuplicados([x,{id:"novo",nome:recPessoa.nome}]).length);
       if(dupNome&&!confirm(`Já existe um contato com nome igual ou parecido ("${recPessoa.nome}"). Cadastrar mesmo assim?`)) return;
@@ -5253,6 +5635,7 @@ function openSubForm(id=null){
     ${campoTelefone(x.telefone)}
     ${field("E-mail","email",x.email||"","email",'placeholder="e-mail do subcontratado"')}
     ${field("Documento","documento",x.documento,"text",'placeholder="EIN, SSN, licença…"')}
+    ${camposVerificacao(x,"subcontratados")}
     <div class="field full"><label for="f_descricao">Descrição</label>
       <textarea id="f_descricao" name="descricao" placeholder="O que ele faz, especialidade, observações…">${esc(x.descricao||"")}</textarea></div>
     ${t?`<div class="field full"><span class="hint">Valor total <strong>${money(t.total)}</strong> · pago <strong>${money(t.pago)}</strong> · restante <strong>${money(t.restante)}</strong> (soma das obras e das saídas na Movimentação).</span></div>`:""}
@@ -5272,9 +5655,10 @@ function openSubForm(id=null){
       }
       if(colunaExiste("subcontratados","email")) rec.email=(v.email||"").trim().toLowerCase();
       else if((v.email||"").trim()){
-        alert("Para salvar o e-mail no card, rode primeiro o SQL supabase/lote2-duplicidades-2026-12-29.sql no Supabase do Controle de Obra.");
+        alert("Para salvar o e-mail no card, rode primeiro o SQL supabase/lote2-duplicidades-2026-12-29.sql no Supabase do Controle Innova Administrativo.");
         return;
       }
+      if(!aplicarCamposVerificacao(rec,v,"subcontratados")) return;
       await persist("subcontratados",rec);
       closeModal(); notice("Subcontratado salvo.","ok"); render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
@@ -5560,7 +5944,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     if(!migrationPendingFinanceiro) rec.hora_extra=Number(a?.hora_extra||0);
     if(colunaExiste("alocacoes","hora_extra_valor")) rec.hora_extra_valor=Number(v.hora_extra_valor||0);
     else if(Number(v.hora_extra_valor||0)>0){
-      barrar("Para salvar o valor da hora extra, rode primeiro o SQL supabase/lote3-confirmacoes-2026-12-29.sql no Supabase do Controle de Obra.");
+      barrar("Para salvar o valor da hora extra, rode primeiro o SQL supabase/lote3-confirmacoes-2026-12-29.sql no Supabase do Controle Innova Administrativo.");
       return;
     }
     if(!(supabaseClient && currentUser && migrationPendingCash)){
@@ -5834,7 +6218,7 @@ function openHoraExtraForm(id,dayIso=null){
     const valor=Number(fd.hora_extra||0);
     const valorExtra=Number(fd.hora_extra_valor||0);
     if(valorExtra>0 && !colunaExiste("alocacoes","hora_extra_valor")){
-      alert("Para salvar o valor da hora extra, rode primeiro o SQL supabase/lote3-confirmacoes-2026-12-29.sql no Supabase do Controle de Obra.");
+      alert("Para salvar o valor da hora extra, rode primeiro o SQL supabase/lote3-confirmacoes-2026-12-29.sql no Supabase do Controle Innova Administrativo.");
       return;
     }
     try{
