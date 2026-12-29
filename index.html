@@ -1485,7 +1485,7 @@ function openObraReport(id){
   <h3 style="margin:16px 0 6px">💰 Lançamentos</h3>
   ${lancs.length?lancs.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line)">
     <div style="flex:1;min-width:220px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-    <small style="display:block">${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small>${infoBaixaHtml(l)}</div>
+    <small style="display:block">${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""} · ${situacaoLancamento(l)}</small>${infoBaixaHtml(l)}</div>
     <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong>
     <button class="btn small" type="button" onclick="duplicarLancamento('${l.id}').then(()=>openObraReport('${id}'))">Duplicar</button>
     ${botaoVerArquivo(l)}
@@ -2381,9 +2381,13 @@ async function sincronizarLancamentos(){
           if((excluidos.lancamentos||[]).some(l=>l.alocacao_id===a.id&&l.data===dia)) continue;
           const jaExiste=(data.lancamentos||[]).some(l=>l.alocacao_id===a.id && l.data===dia);
           if(obraAloc && obraAloc.status!=="andamento" && !jaExiste) continue;
-          const valorDia=a.valor_dia!=null?Number(a.valor_dia):valorPadraoDia(tabela,rec);
-          const extraValor=Number(a.hora_extra_valor||0);
-          if(!(valorDia>0) && !(extraValor>0)) continue;
+          const valorDia=Math.max(0,a.valor_dia!=null?Number(a.valor_dia)||0:valorPadraoDia(tabela,rec));
+          const extraValor=Math.max(0,Number(a.hora_extra_valor||0));
+          // Valor zerado TAMBEM gera o lancamento automatico (decisao
+          // Anderson 2026-12-29): subcontratado encaixado sem valor
+          // precisa aparecer no Por obra e nos demais locais. Quando
+          // o valor for preenchido no encaixe, este mesmo lancamento
+          // e atualizado, sem duplicar.
           const fator=periodoDe(a)==="dia_todo"?1:0.5;
           const valor=Math.round((valorDia*fator+extraValor*fator)*100)/100;
           desejados.set(a.obra_id+"|"+dia+"|"+periodoDe(a),{
@@ -3510,6 +3514,13 @@ function saldoConta(conta){
   return saldo;
 }
 function valorAberto(l){ return Math.max(0,Number(l.valor||0)-Number(l.valor_baixado||0)); }
+function situacaoLancamento(l){
+  const v=Number(l.valor||0), bx=Number(l.valor_baixado||0);
+  if(v<=0.004) return l.alocacao_id?"valor zerado — aguardando valor do encaixe":"valor zerado";
+  if(bx>=v-0.004) return "baixado";
+  if(bx>0.004) return "parcial — em aberto "+money(valorAberto(l));
+  return "em aberto "+money(valorAberto(l));
+}
 // Ordem cronológica pelo momento em que o registro entrou no aplicativo
 // (created_at), mais recente primeiro — não pela data escolhida no lançamento/baixa.
 function momentoRegistro(r,campoData){
@@ -4227,7 +4238,7 @@ function openUltimos(manter){ if(!manter) ultimosMostrar=80;
     const l=ev.l;
     return `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
     <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️ Entrada":"⬇️ Saída"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-    <small style="display:block">${fmtQuando(ev.quando)} · ${esc(nomeObra(obra(l.obra_id)))} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small>${infoBaixaHtml(l)}</div>
+    <small style="display:block">${fmtQuando(ev.quando)} · ${esc(nomeObra(obra(l.obra_id)))} · ${situacaoLancamento(l)}</small>${infoBaixaHtml(l)}</div>
     <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong>
     ${botaoVerArquivo(l)}
     <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
@@ -4256,7 +4267,7 @@ function renderBuscaGlobal(q){
   el.innerHTML=(todosAchados.length?`<p class="hint">Mostrando ${achados.length} de ${todosAchados.length} resultado(s).</p>`:"")
     +(achados.length?achados.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
     <div style="flex:1;min-width:220px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-    <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small>${infoBaixaHtml(l)}</div>
+    <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))} · ${situacaoLancamento(l)}</small>${infoBaixaHtml(l)}</div>
     <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong>
     <button class="btn small" type="button" onclick="openObraReport('${l.obra_id}')">Abrir obra</button>
     ${botaoVerArquivo(l)}
@@ -4586,7 +4597,7 @@ function dadosRelatorioSemanal(){
   const venceNaSemana=l=>{const v=l.data_vencimento||l.data;return v>=inicio&&v<=fim;};
   const encaixeDaSemana=l=>!!l.alocacao_id&&l.data>=inicio&&l.data<=fim;
   const lancs=(data.lancamentos||[])
-    .filter(l=>!ehTransferencia(l)&&valorAberto(l)>0.004)
+    .filter(l=>!ehTransferencia(l)&&(valorAberto(l)>0.004||(l.alocacao_id&&Number(l.valor||0)<=0.004)))
     .filter(l=>typeof passaFiltroRel!=="function"||passaFiltroRel(l,{ignorarPeriodo:true}))
     .filter(l=>venceNaSemana(l)||encaixeDaSemana(l))
     .sort(ordemVencimentoAsc);
@@ -5025,7 +5036,7 @@ function agruparPorPeriodo(lancs,modo){
 function linhaLancRel(l,extra=""){
   return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)">
     <div style="flex:1;min-width:240px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-    <small style="display:block">${fmt(l.data)} · competência ${esc(competenciaLanc(l))} · ${esc(nomeObra(obra(l.obra_id)))}${nomePessoaLancamento(l)?" · "+esc(nomePessoaLancamento(l)):""}${l.carro?" · 🚐 "+esc(nomeCarro(l.carro)):""} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}${extra}</small>${infoBaixaHtml(l)}</div>
+    <small style="display:block">${fmt(l.data)} · competência ${esc(competenciaLanc(l))} · ${esc(nomeObra(obra(l.obra_id)))}${nomePessoaLancamento(l)?" · "+esc(nomePessoaLancamento(l)):""}${l.carro?" · 🚐 "+esc(nomeCarro(l.carro)):""} · ${situacaoLancamento(l)}${extra}</small>${infoBaixaHtml(l)}</div>
     <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong>
     ${botaoVerArquivo(l)}
     <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button></div>`;
@@ -5370,7 +5381,7 @@ function renderRelatorios(){
     const grupos=[...mapa.values()].map(({nome,ls})=>({nome,ls,
       entradas:ls.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0),
       saidas:ls.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0)}))
-      .filter(g=>g.ls.length&&(g.entradas>0||g.saidas>0))
+      .filter(g=>g.ls.length) // grupo so com lancamento zerado tambem aparece
       .sort((a,b)=>Math.max(b.entradas,b.saidas)-Math.max(a.entradas,a.saidas));
     const maximo=Math.max(0,...grupos.flatMap(g=>[g.entradas,g.saidas]));
     return `<div class="relatorio" style="margin:14px 16px 16px">
@@ -5630,7 +5641,7 @@ function renderMovimentacao(){
       <span class="hint">(${todos.length} registro(s), incluindo baixados — limpe o filtro para voltar)</span></p>
     ${todos.length?todos.map(l=>{
       const bx=Number(l.valor_baixado||0),v=Number(l.valor||0);
-      const situacao=bx>=v-0.004&&v>0?"✅ baixado":bx>0.004?"◐ parcial":"⏳ em aberto";
+      const situacao=v<=0.004?"⚠️ valor zerado":bx>=v-0.004?"✅ baixado":bx>0.004?"◐ parcial":"⏳ em aberto";
       return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
         <div style="flex:1;min-width:220px">
           <strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria||"")}</strong> · ${esc(l.descricao||"")}
