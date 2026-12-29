@@ -3887,21 +3887,9 @@ function eventosExtratoConta(conta){
   for(const ev of eventos){ ev.antes=saldo; saldo+=ev.sinal; ev.depois=saldo; }
   return {eventos,saldoFinal:saldo};
 }
-function descricaoEventoExtrato(ev){
-  if(ev.tipo==="transferencia"){
-    const t=ev.transferencia;
-    const outraId=ev.sai&&!ev.entra?t.conta_destino_id:t.conta_origem_id;
-    const outra=(data.contas_bancarias||[]).find(c=>c.id===outraId);
-    const sentido=ev.sai&&ev.entra?"Transferência na mesma conta"
-      :ev.entra?"⇄ Transferência recebida de "+(outra?outra.nome:"—")
-      :"⇄ Transferência enviada para "+(outra?outra.nome:"—");
-    return {titulo:sentido,detalhe:t.descricao?"Motivo: "+t.descricao:""};
-  }
-  const l=ev.lancamento;
-  return {titulo:(l.tipo==="entrada"?"⬆️ Entrada baixada":"⬇️ Saída baixada")+" · "+(l.categoria||"")
-      +(l.descricao?" — "+l.descricao:""),
-    detalhe:[nomeObra(obra(l.obra_id)),nomePessoaRel(l)!=="—"?nomePessoaRel(l):"",
-      "lançado "+fmt(l.data)].filter(Boolean).join(" · ")};
+function categoriaEventoExtrato(ev){
+  if(ev.tipo==="transferencia") return "Transferência";
+  return ev.lancamento.categoria||"—";
 }
 function openExtratoConta(contaId){
   const conta=(data.contas_bancarias||[]).find(c=>c.id===contaId); if(!conta) return;
@@ -3914,49 +3902,40 @@ function openExtratoConta(contaId){
     .filter(ev=>de&&ev.data<de).reduce((t,ev)=>t+ev.sinal,0);
   const visiveis=eventos.filter(ev=>(!de||ev.data>=de)&&(!ate||ev.data<=ate))
     .filter(ev=>{ if(!q) return true;
-      const d=descricaoEventoExtrato(ev);
-      return semAcento(d.titulo+" "+d.detalhe+" "+fmt(ev.data)+" "+money(Math.abs(ev.sinal))).includes(q); });
-  const linha=(dataTxt,titulo,detalhe,antes,mov,depois,botoes)=>`
+      return semAcento(categoriaEventoExtrato(ev)+" "+fmt(ev.data)+" "+money(Math.abs(ev.sinal))).includes(q); });
+  const linha=(dataTxt,categoria,mov,depois,botoes)=>`
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
       <div style="min-width:92px"><strong>${dataTxt}</strong></div>
-      <div style="flex:1;min-width:220px"><strong>${esc(titulo)}</strong>
-        ${detalhe?`<small style="display:block">${esc(detalhe)}</small>`:""}</div>
-      <div style="text-align:right;min-width:230px">
-        <small style="display:block">antes ${money(antes)}</small>
-        <strong class="${mov>0?"money-in":mov<0?"money-out":""}">${mov>0?"+":mov<0?"−":""}${money(Math.abs(mov))}</strong>
-        <small style="display:block">depois <strong>${money(depois)}</strong></small></div>
+      <div style="flex:1;min-width:160px"><strong>${esc(categoria)}</strong></div>
+      <div style="text-align:right;min-width:110px">
+        <strong class="${mov>0?"money-in":mov<0?"money-out":""}">${mov>0?"+":mov<0?"−":""}${money(Math.abs(mov))}</strong></div>
+      <div style="text-align:right;min-width:130px"><small>saldo</small> <strong>${money(depois)}</strong></div>
       ${botoes||""}
     </div>`;
   openModal(`<h2>🧾 Extrato — ${esc(conta.nome)}${conta.banco?" · "+esc(conta.banco):""}${conta.ativo===false?" (desativada)":""}</h2>
-  <p class="sub">Cada acontecimento em ordem cronológica, mais velho por cima:
-  saldo antes, valor da movimentação e saldo depois de cada baixa ou transferência.</p>
+  <p class="sub">Mais recente por cima: data, categoria, valor e saldo após cada baixa.</p>
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
     <div class="field" style="margin:0"><label>De</label>
       <input type="date" value="${esc(de)}" onchange="extratoFiltro.de=this.value;openExtratoConta('${conta.id}')"></div>
     <div class="field" style="margin:0"><label>Até</label>
       <input type="date" value="${esc(ate)}" onchange="extratoFiltro.ate=this.value;openExtratoConta('${conta.id}')"></div>
     <div class="field" style="margin:0;flex:1;min-width:180px"><label>Buscar no extrato</label>
-      <input type="search" value="${esc(extratoFiltro.busca)}" placeholder="Ex.: Carlos, materiais, 320…"
+      <input type="search" value="${esc(extratoFiltro.busca)}" placeholder="Ex.: materiais, 320…"
         oninput="extratoFiltro.busca=this.value;clearTimeout(window._exT);window._exT=setTimeout(()=>openExtratoConta('${conta.id}'),400)"></div>
     ${(de||ate||q)?`<button class="btn btn-limpar-filtros" type="button" onclick="extratoFiltro={contaId:'${conta.id}',de:'',ate:'',busca:''};openExtratoConta('${conta.id}')">✕ Limpar</button>`:""}
     <button class="btn" type="button" onclick="imprimirExtratoConta('${conta.id}')">🖨️ Imprimir / PDF</button>
   </div>
   <div class="rel-rolagem">
-  ${linha("—",de?"Saldo anterior ao período":"Saldo inicial","",
-      de?saldoAnterior:0,de?0:Number(conta.saldo_inicial||0),saldoAnterior)}
-  ${visiveis.length?visiveis.map(ev=>{
-    const d=descricaoEventoExtrato(ev);
+  ${linha("—","Saldo atual",0,ate?eventos.filter(ev=>ev.data<=ate).reduce((t,ev)=>t+ev.sinal,Number(conta.saldo_inicial||0)):saldoFinal)}
+  ${visiveis.length?[...visiveis].reverse().map(ev=>{
     const botoes=ev.tipo==="baixa"?`<div style="display:flex;gap:6px;flex-wrap:wrap">
-      <button class="btn small" type="button" onclick="openMovimentacaoForm('${ev.lancamento.id}')">Editar lançamento</button>
+      <button class="btn small" type="button" onclick="openMovimentacaoForm('${ev.lancamento.id}')">Editar</button>
       ${canEdit()?`<button class="btn small" type="button" onclick="openTrocarContaBaixa('${ev.baixa.id}')">Trocar de conta</button>
-      <button class="btn small danger" type="button" onclick="desfazerBaixa('${ev.baixa.id}').then(()=>openExtratoConta('${conta.id}'))">Estornar baixa</button>`:""}
+      <button class="btn small danger" type="button" onclick="desfazerBaixa('${ev.baixa.id}').then(()=>openExtratoConta('${conta.id}'))">Estornar</button>`:""}
       </div>`:"";
-    return linha(fmt(ev.data),d.titulo,d.detalhe,ev.antes,ev.sinal,ev.depois,botoes);
+    return linha(fmt(ev.data),categoriaEventoExtrato(ev),ev.sinal,ev.depois,botoes);
   }).join(""):'<p class="hint">Nenhum acontecimento nesse filtro.</p>'}
-  ${linha("—","Saldo final"+(ate?" até "+fmt(ate):""),"bate com o saldo do card da conta",
-      ate?eventos.filter(ev=>ev.data<=ate).reduce((t,ev)=>t+ev.sinal,Number(conta.saldo_inicial||0)):saldoFinal,
-      0,
-      ate?eventos.filter(ev=>ev.data<=ate).reduce((t,ev)=>t+ev.sinal,Number(conta.saldo_inicial||0)):saldoFinal)}
+  ${linha("—",de?"Saldo anterior ao período":"Saldo inicial",Number(conta.saldo_inicial||0),saldoAnterior)}
   </div>
   <div class="modal-actions"><button class="btn" type="button" onclick="closeModal()">Fechar</button></div>`);
 }
@@ -3972,22 +3951,20 @@ function imprimirExtratoConta(contaId){
     document.body.appendChild(area); }
   area.innerHTML=`<h1>Controle Innova Administrativo</h1>
   <p class="pdf-meta">Extrato da conta <strong>${esc(conta.nome)}</strong>${conta.banco?" · "+esc(conta.banco):""}
-  ${de||ate?" · período "+(de?fmt(de):"início")+" a "+(ate?fmt(ate):"hoje"):" · desde o saldo inicial"}
+  ${de||ate?" · período "+(de?fmt(de):"início")+" a "+(ate?fmt(ate):"hoje"):""}
   · emitido em ${new Date().toLocaleDateString("pt-BR")}</p>
-  <table><thead><tr><th>Data</th><th>Acontecimento</th>
-  <th class="num">Saldo antes</th><th class="num">Movimentação</th><th class="num">Saldo depois</th></tr></thead>
+  <table><thead><tr><th>Data</th><th>Categoria</th>
+  <th class="num">Valor</th><th class="num">Saldo após</th></tr></thead>
   <tbody>
-  <tr class="pdf-cat"><td>—</td><td>${de?"Saldo anterior ao período":"Saldo inicial"}</td>
-    <td class="num">${money(de?saldoAnterior:0)}</td>
-    <td class="num">${de?"—":money(conta.saldo_inicial)}</td>
-    <td class="num">${money(saldoAnterior)}</td></tr>
-  ${visiveis.map(ev=>{const d=descricaoEventoExtrato(ev);return `<tr>
-    <td>${fmt(ev.data)}</td><td>${esc(d.titulo)}${d.detalhe?`<small>${esc(d.detalhe)}</small>`:""}</td>
-    <td class="num">${money(ev.antes)}</td>
-    <td class="num">${ev.sinal>0?"+":ev.sinal<0?"−":""}${money(Math.abs(ev.sinal))}</td>
-    <td class="num">${money(ev.depois)}</td></tr>`;}).join("")}
-  <tr class="pdf-total"><td>—</td><td>Saldo final</td><td class="num"></td><td class="num"></td>
+  <tr class="pdf-total"><td>—</td><td>Saldo atual</td><td class="num"></td>
     <td class="num">${money(ate?eventos.filter(ev=>ev.data<=ate).reduce((t,ev)=>t+ev.sinal,Number(conta.saldo_inicial||0)):saldoFinal)}</td></tr>
+  ${[...visiveis].reverse().map(ev=>`<tr>
+    <td>${fmt(ev.data)}</td><td>${esc(categoriaEventoExtrato(ev))}</td>
+    <td class="num">${ev.sinal>0?"+":ev.sinal<0?"−":""}${money(Math.abs(ev.sinal))}</td>
+    <td class="num">${money(ev.depois)}</td></tr>`).join("")}
+  <tr class="pdf-cat"><td>—</td><td>${de?"Saldo anterior ao período":"Saldo inicial"}</td>
+    <td class="num">${money(conta.saldo_inicial)}</td>
+    <td class="num">${money(saldoAnterior)}</td></tr>
   </tbody></table>`;
   document.body.classList.add("imprimindo-pdf-obra");
   const limpar=()=>{ document.body.classList.remove("imprimindo-pdf-obra");
