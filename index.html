@@ -493,6 +493,8 @@ let weekStart = startOfWeek(new Date());
 let view = "semana";
 let members = [];          // convites/acessos da equipe (equipe_membros)
 let historico = [];        // log de alterações (historico_alteracoes)
+let historicoMostrar = 100, ultimosMostrar = 80, buscaMostrar = 50, buscaUltima = "";
+let limpezaArquivosFeita = false;
 let workspaceOwnerId = null; // dono dos dados compartilhados
 let myRole = "dono";       // dono | admin | editor | leitor
 
@@ -1981,6 +1983,111 @@ async function sincronizarLancamentos(){
   render();
 }
 
+/* ---------- Lote 4: nenhum registro suma ---------- */
+// Carrega TODAS as linhas em partes de 1.000 (limite do Supabase por
+// consulta), sem corte escondido: historico ja estava em 988.
+async function buscarTodos(montarConsulta){
+  const PAGINA=1000; let inicio=0; const tudo=[];
+  for(;;){
+    const r=await montarConsulta().range(inicio,inicio+PAGINA-1);
+    if(r.error) return {data:null,error:r.error};
+    const lote=r.data||[]; tudo.push(...lote);
+    if(lote.length<PAGINA) break;
+    inicio+=PAGINA;
+  }
+  return {data:tudo,error:null};
+}
+const FRASE_ARQUIVO_EXPIRADO="Arquivos uploaded com mais de 4 meses são excluídos para garantir espaço no banco de dados.";
+// Retencao de 4 meses contada pela DATA DO LANCAMENTO (nao do upload):
+// lancamento de dezembro (upload em janeiro) fica ate marco; em abril sai.
+function arquivoExpiradoData(dataLanc,hoje){
+  const m=/^(\d{4})-(\d{2})/.exec(String(dataLanc||""));
+  if(!m) return false;
+  const mesLanc=Number(m[1])*12+(Number(m[2])-1);
+  const agora=hoje||new Date();
+  const mesAgora=agora.getFullYear()*12+agora.getMonth();
+  return mesAgora>=mesLanc+4;
+}
+function arquivoExpirado(l,hoje){ return arquivoExpiradoData(l?.data,hoje); }
+async function limparArquivosExpirados(){
+  if(limpezaArquivosFeita||!supabaseClient||!currentUser||!canEdit()) return;
+  limpezaArquivosFeita=true;
+  const vencidos=(data.lancamentos||[]).filter(l=>l.arquivo_path&&arquivoExpirado(l));
+  if(!vencidos.length) return;
+  try{
+    const {error:errStorage}=await supabaseClient.storage.from("lancamentos")
+      .remove(vencidos.map(l=>l.arquivo_path));
+    if(errStorage) throw errStorage;
+    for(const l of vencidos){
+      const {error}=await supabaseClient.from("lancamentos")
+        .update({arquivo_path:null}).eq("id",l.id);
+      if(error) throw error;
+      l.arquivo_path=null;
+    }
+    notice(`📎 ${vencidos.length} arquivo(s) com mais de 4 meses da data do lançamento foram excluídos para garantir espaço no banco de dados. Os lançamentos continuam.`,"ok");
+  }catch(e){ console.error("limpeza de arquivos expirados",e); }
+}
+// Uso estimado do plano gratuito (500 MB banco / 1 GB arquivos).
+function usoEspacoEstimado(){
+  const tabelas=["pessoas","obras","alocacoes","bloqueios","lancamentos",
+    "categorias_financeiras","subcontratados","envios_whatsapp",
+    "contas_bancarias","baixas","transferencias_contas","fechadores","lembretes"];
+  const contagens={}; let bytesBanco=0;
+  for(const t of tabelas){
+    const linhas=data[t]||[]; contagens[t]=linhas.length;
+    bytesBanco+=JSON.stringify(linhas).length;
+  }
+  contagens.historico=historico.length;
+  bytesBanco+=JSON.stringify(historico).length;
+  const arquivos=(data.lancamentos||[]).filter(l=>l.arquivo_path);
+  const bytesArquivos=arquivos.reduce((t,l)=>t+Number(l.arquivo_tamanho||0),0);
+  return {contagens,bytesBanco,bytesArquivos,qtdArquivos:arquivos.length,
+    pctBanco:bytesBanco/(500*1024*1024),pctArquivos:bytesArquivos/(1024*1024*1024)};
+}
+function htmlEspacoBanco(){
+  if(!supabaseClient||!currentUser) return "";
+  const u=usoEspacoEstimado();
+  const pct=x=>(x*100).toFixed(x<0.01?2:1).replace(".",",")+"%";
+  const alerta=u.pctBanco>=0.7||u.pctArquivos>=0.7;
+  const linhas=Object.entries(u.contagens).map(([t,n])=>`${t}: <strong>${n}</strong>`).join(" · ");
+  return `<article class="card" style="grid-column:1/-1">
+    <h3>💾 Espaço do banco (plano gratuito)</h3>
+    <p>Banco estimado: <strong>${formatBytes(u.bytesBanco)}</strong> de 500 MB (${pct(u.pctBanco)}) ·
+    Arquivos: <strong>${formatBytes(u.bytesArquivos)}</strong> de 1 GB (${pct(u.pctArquivos)}, ${u.qtdArquivos} arquivo(s) anexado(s)).</p>
+    <p class="hint">${linhas}</p>
+    <p>${alerta
+      ? "⚠️ <strong>Espaço chegando perto do limite do plano gratuito.</strong> Avise o Eli para trocar de plano com antecedência e não perder nenhum dado."
+      : "Espaço tranquilo. O Eli avisa com antecedência quando o plano gratuito estiver acabando, para trocar de plano sem perder nenhum dado. Arquivos ficam 4 meses contados da data do lançamento."}</p>
+    <div class="card-actions"><button class="btn small" type="button" onclick="verificarArquivosOrfaos()">Verificar arquivos órfãos</button></div>
+    <div id="orfaosResultado"></div>
+  </article>`;
+}
+// Orfaos: so MOSTRA a ocorrencia; nao apaga nada sem o Anderson decidir.
+async function verificarArquivosOrfaos(){
+  const el=$("#orfaosResultado"); if(!el||!supabaseClient) return;
+  el.innerHTML='<p class="hint">Verificando…</p>';
+  try{
+    const conhecidos=new Set((data.lancamentos||[]).map(l=>l.arquivo_path).filter(Boolean));
+    const encontrados=[];
+    const listar=async(prefixo)=>{
+      const {data:itens,error}=await supabaseClient.storage.from("lancamentos")
+        .list(prefixo,{limit:1000});
+      if(error) throw error;
+      for(const item of itens||[]){
+        const caminho=prefixo?prefixo+"/"+item.name:item.name;
+        if(item.id) encontrados.push(caminho); else await listar(caminho);
+      }
+    };
+    await listar(workspaceOwnerId||"");
+    const orfaos=encontrados.filter(c=>!conhecidos.has(c));
+    el.innerHTML=orfaos.length
+      ? `<p>⚠️ <strong>${orfaos.length} arquivo(s) órfão(s)</strong> (no armazenamento, sem lançamento):</p>
+         <p class="hint">${orfaos.map(esc).join("<br>")}</p>
+         <p>Nada foi apagado. Mostre esta lista ao Anderson: ele decide se exclui.</p>`
+      : '<p>✅ Nenhum arquivo órfão encontrado.</p>';
+  }catch(e){ el.innerHTML=`<p>⚠️ Não consegui verificar: ${esc(e.message||e)}</p>`; }
+}
+
 /* ---------- Persistência: Supabase ou local ---------- */
 async function loadFromSupabase(){
   // Aceita convite pendente para o meu e-mail (liga o acesso à minha conta)
@@ -1990,7 +2097,7 @@ async function loadFromSupabase(){
       .eq("member_email", currentUser.email.toLowerCase())
       .is("member_user_id", null);
   }
-  const m=await supabaseClient.from("equipe_membros").select("*").order("created_at");
+  const m=await buscarTodos(()=>supabaseClient.from("equipe_membros").select("*").order("created_at"));
   if(m.error){
     throw new Error("Falta ativar o compartilhamento no banco: rode o arquivo supabase/compartilhamento-e-historico.sql no SQL Editor do Supabase. ("+(m.error.message||m.error)+")");
   }
@@ -1998,21 +2105,17 @@ async function loadFromSupabase(){
   const mine=members.find(x=>x.member_user_id===currentUser.id && x.owner_id!==currentUser.id);
   workspaceOwnerId=mine ? mine.owner_id : currentUser.id;
   myRole=mine ? mine.papel : "dono";
+  const todos=(tabela,ordem,asc=true)=>buscarTodos(()=>supabaseClient.from(tabela)
+    .select("*").eq("owner_id",workspaceOwnerId).order(ordem,{ascending:asc}));
   const [p,o,a,b,l,c,u,sub,env,ct,bx,tr,fech,lem]=await Promise.all([
-    supabaseClient.from("pessoas").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
-    supabaseClient.from("obras").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
-    supabaseClient.from("alocacoes").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
-    supabaseClient.from("bloqueios").select("*").eq("owner_id",workspaceOwnerId).order("data_inicio"),
-    supabaseClient.from("lancamentos").select("*").eq("owner_id",workspaceOwnerId).order("data",{ascending:false}),
-    supabaseClient.from("categorias_financeiras").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
+    todos("pessoas","nome"), todos("obras","data_inicio"),
+    todos("alocacoes","data_inicio"), todos("bloqueios","data_inicio"),
+    todos("lancamentos","data",false), todos("categorias_financeiras","nome"),
     supabaseClient.from("lancamentos").select("arquivo_path").limit(1),
-    supabaseClient.from("subcontratados").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
-    supabaseClient.from("envios_whatsapp").select("*").eq("owner_id",workspaceOwnerId).order("created_at",{ascending:false}).limit(500),
-    supabaseClient.from("contas_bancarias").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
-    supabaseClient.from("baixas").select("*").eq("owner_id",workspaceOwnerId).order("data_baixa",{ascending:false}),
-    supabaseClient.from("transferencias_contas").select("*").eq("owner_id",workspaceOwnerId).order("data",{ascending:false}),
-    supabaseClient.from("fechadores").select("*").eq("owner_id",workspaceOwnerId).order("nome"),
-    supabaseClient.from("lembretes").select("*").eq("owner_id",workspaceOwnerId).order("data_lembrar")
+    todos("subcontratados","nome"), todos("envios_whatsapp","created_at",false),
+    todos("contas_bancarias","nome"), todos("baixas","data_baixa",false),
+    todos("transferencias_contas","data",false), todos("fechadores","nome"),
+    todos("lembretes","data_lembrar")
   ]);
   const err=p.error||o.error||a.error;
   if(err) throw err;
@@ -2047,12 +2150,13 @@ async function loadFromSupabase(){
     notice("⚠️ Falta ativar no banco: "+warnings.join("; ")+" no SQL Editor do Supabase e recarregue a página.","err");
   }
   await loadHistorico();
+  await limparArquivosExpirados();
   agendarSyncLancamentos(data.alocacoes.filter(a=>a.data_fim>=INICIO_LANCAMENTOS_AUTOMATICOS));
 }
 async function loadHistorico(){
   if(!supabaseClient || !currentUser || !workspaceOwnerId){ historico=[]; return; }
-  const h=await supabaseClient.from("historico_alteracoes").select("*")
-    .eq("owner_id",workspaceOwnerId).order("created_at",{ascending:false}).limit(100);
+  const h=await buscarTodos(()=>supabaseClient.from("historico_alteracoes").select("*")
+    .eq("owner_id",workspaceOwnerId).order("created_at",{ascending:false}));
   historico=h.error ? [] : (h.data||[]);
 }
 function canEdit(){ return myRole!=="leitor"; }
@@ -2231,6 +2335,7 @@ function openAjuda(){
   <p><strong>🏦 Conta Cash Flow</strong> — cadastre as contas com saldo inicial e dê baixa nos lançamentos (vários de uma vez ou parcial). Transferência entre contas não é receita nem despesa.</p>
   <p><strong>📊 Relatórios</strong> — totais sempre no topo; botões navegam entre receita × custo, lucro por obra, custo por pessoa e vencimentos em aberto. O período abre no ano atual.</p>
   <p><strong>🤝 Quem fecha obra</strong> — em Acesso da equipe: cadastro de nomes e, por pessoa, saldo total, despesas, overhead em valor (percentual da competência sobre o valor bruto) e lucro líquido por obra.</p>
+  <p><strong>💾 Espaço e arquivos</strong> — em Acesso da equipe fica o uso estimado do plano gratuito (500 MB de banco, 1 GB de arquivos) com aviso quando aproximar do limite. Arquivo anexado fica 4 meses contados da data do lançamento; depois é excluído e no lugar fica a frase de expiração. Nenhuma lista corta registros sem mostrar quantos existem.</p>
   <p><strong>🔑 Acesso da equipe</strong> — convide por e-mail ou cadastre com senha temporária. Papéis: dono, admin, editor e leitor. Tudo fica registrado no Histórico.</p>
   </div>
   <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
@@ -2319,9 +2424,9 @@ async function carregarPontos(forcar){
     const diaFim=$("#pontoFim")?.value||diaInicio;
     const inicio=new Date(diaInicio+"T00:00:00"), fim=new Date(diaFim+"T00:00:00");
     fim.setDate(fim.getDate()+1);
-    const {data:regs,error}=await clientePonto().from("registros_ponto").select("*")
+    const {data:regs,error}=await buscarTodos(()=>clientePonto().from("registros_ponto").select("*")
       .gte("data_hora",inicio.toISOString()).lt("data_hora",fim.toISOString())
-      .order("data_hora",{ascending:true});
+      .order("data_hora",{ascending:true}));
     if(error) throw error;
     pontosCache=regs||[];
     if(forcar) await sincronizarPonto(false);
@@ -2448,6 +2553,7 @@ function renderEquipe(){
   const isOwner=myRole==="dono"||myRole==="admin";
   const rows=members.filter(m=>m.owner_id===workspaceOwnerId);
   el.innerHTML=`<div class="grid">
+    ${htmlEspacoBanco()}
     <article class="card"><h3>👑 ${myRole==="dono"?"Você (dono dos dados)":"Dados compartilhados com você"}</h3>
       <p>${esc(currentUser.email||"")} · seu papel: <strong>${esc(PAPEL[myRole]||myRole)}</strong></p>
       <p>${myRole==="dono"?"Convide o e-mail de quem vai trabalhar com você, ou cadastre a pessoa você mesmo com uma senha temporária (botão + Cadastrar pessoa). Ao entrar, ela vê os mesmos dados e pode alterar a senha.":"Você está vendo os dados compartilhados pelo dono. Suas alterações ficam registradas no histórico com seu e-mail."}</p>
@@ -2624,18 +2730,28 @@ function renderHistorico(){
       <p>Assim que alguém criar, editar ou excluir algo, aparece aqui com nome e horário.</p></div>`; return;
   }
   const ACAO={insert:"➕ criou",update:"✏️ editou",delete:"🗑️ excluiu"};
-  const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"alocação",equipe_membros:"acesso da equipe",bloqueios:"bloqueio de dia",lancamentos:"lançamento",categorias_financeiras:"categoria",subcontratados:"subcontratado"};
-  el.innerHTML=`<div style="padding:8px 16px 16px">${historico.map(h=>{
+  const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"alocação",equipe_membros:"acesso da equipe",bloqueios:"bloqueio de dia",lancamentos:"lançamento",categorias_financeiras:"categoria",subcontratados:"subcontratado",baixas:"baixa",contas_bancarias:"conta",transferencias_contas:"transferência entre contas",lembretes:"lembrete",fechadores:"quem fecha obra"};
+  const visiveis=historico.slice(0,historicoMostrar);
+  el.innerHTML=`<div style="padding:8px 16px 16px">
+  <p class="hint">Mostrando ${visiveis.length} de ${historico.length} registro(s), mais recentes primeiro.</p>
+  ${visiveis.map(h=>{
     const dados=h.dados_novos||h.dados_anteriores||{};
+    const contaNome=id=>(data.contas_bancarias||[]).find(c=>c.id===id)?.nome||"";
     const nome=h.tabela==="lancamentos"
       ? `${dados.tipo==="entrada"?"Entrada":"Saída"} · ${dados.categoria||""} ${Number(dados.valor)>0?" · "+money(dados.valor):""}${dados.descricao?" · "+dados.descricao:""}${dados.arquivo_nome?" · 📎 "+dados.arquivo_nome:""}`
-      : (dados.nome||dados.member_email||dados.motivo||"");
+      : h.tabela==="baixas"
+      ? `${money(dados.valor)} · conta ${contaNome(dados.conta_id)||"—"} · data da baixa ${dados.data_baixa?fmt(dados.data_baixa):"—"}`
+      : h.tabela==="transferencias_contas"
+      ? `${money(dados.valor)} · ${contaNome(dados.conta_origem_id)||"—"} → ${contaNome(dados.conta_destino_id)||"—"}${dados.motivo?" · "+dados.motivo:""}`
+      : (dados.nome||dados.member_email||dados.motivo||dados.texto||"");
     const quando=new Date(h.created_at).toLocaleString("pt-BR");
     return `<div style="display:flex;gap:10px;flex-wrap:wrap;padding:11px 4px;border-bottom:1px solid var(--line)">
       <span style="min-width:190px;color:var(--muted);font-size:13.5px">${esc(quando)}</span>
       <span><strong>${esc(h.usuario_email||"usuário")}</strong> ${esc(ACAO[h.acao]||h.acao)}
       ${esc(TABELA[h.tabela]||h.tabela)}${nome?` — <strong>${esc(nome)}</strong>`:""}</span></div>`;
-  }).join("")}</div>`;
+  }).join("")}
+  ${historico.length>visiveis.length?`<div style="padding:12px 0"><button class="btn" type="button" onclick="historicoMostrar+=100;renderHistorico()">Ver mais (faltam ${historico.length-visiveis.length})</button></div>`:""}
+  </div>`;
 }
 
 /* ---------- Movimentação: entradas e saídas (Overhead e obras) ---------- */
@@ -2708,6 +2824,7 @@ function loadPdfLib(){
 }
 async function verArquivoLancamento(id){
   const l=(data.lancamentos||[]).find(x=>x.id===id);
+  if(l && arquivoExpirado(l) && (l.arquivo_path||l.arquivo_nome)){ alert(FRASE_ARQUIVO_EXPIRADO); return; }
   if(!l?.arquivo_path || !supabaseClient) return;
   const {data:signed,error}=await supabaseClient.storage.from("lancamentos")
     .createSignedUrl(l.arquivo_path,3600);
@@ -2716,6 +2833,7 @@ async function verArquivoLancamento(id){
 }
 async function baixarArquivoLancamento(id){
   const l=(data.lancamentos||[]).find(x=>x.id===id);
+  if(l && arquivoExpirado(l) && (l.arquivo_path||l.arquivo_nome)){ alert(FRASE_ARQUIVO_EXPIRADO); return; }
   if(!l?.arquivo_path || !supabaseClient) return;
   const {data:blob,error}=await supabaseClient.storage.from("lancamentos").download(l.arquivo_path);
   if(error || !blob){ alert("Não consegui baixar o arquivo: "+(error?.message||"erro")); return; }
@@ -2772,9 +2890,11 @@ function infoBaixaHtml(l){
   }).join("");
 }
 function botaoVerArquivo(l){
-  return l.arquivo_path
-    ? `<button class="btn small" type="button" title="Ver foto/arquivo anexado" onclick="verArquivoLancamento('${l.id}')">📎 Ver arquivo</button>`
-    : "";
+  if(l.arquivo_path && !arquivoExpirado(l))
+    return `<button class="btn small" type="button" title="Ver foto/arquivo anexado" onclick="verArquivoLancamento('${l.id}')">📎 Ver arquivo</button>`;
+  if((l.arquivo_path||l.arquivo_nome) && arquivoExpirado(l))
+    return `<button class="btn small" type="button" title="${esc(FRASE_ARQUIVO_EXPIRADO)}" onclick="verArquivoLancamento('${l.id}')">📎 Arquivo expirado</button>`;
+  return "";
 }
 function ehMaterial(l){
   return ["materiais","materias"].includes(semAcento(l.categoria).trim());
@@ -3311,7 +3431,7 @@ function buscaLancamento(l,q){
   const num=q.replace(/[^0-9.,]/g,"").replace(",",".");
   return semAcento(textoLancamento(l)).includes(q)||(num&&Math.abs(Number(l.valor||0)-Number(num))<0.005);
 }
-function openUltimos(){
+function openUltimos(manter){ if(!manter) ultimosMostrar=80;
   const eventos=[];
   for(const l of (data.lancamentos||[]))
     eventos.push({quando:momentoRegistro(l,"data"),tipo:"lancamento",l});
@@ -3326,7 +3446,8 @@ function openUltimos(){
   };
   openModal(`<h2>🕘 Últimos lançamentos</h2>
   <p class="sub">Movimentação e baixas do Cash Flow, mais recentes primeiro. Exclua o lançamento, estorne a baixa ou troque a conta da baixa se algo estiver errado.</p>
-  ${eventos.slice(0,80).map(ev=>{
+  <p class="hint">Mostrando ${Math.min(ultimosMostrar,eventos.length)} de ${eventos.length} registro(s).</p>
+  ${eventos.slice(0,ultimosMostrar).map(ev=>{
     if(ev.tipo==="baixa"){
       const l=(data.lancamentos||[]).find(x=>x.id===ev.b.lancamento_id);
       const c=(data.contas_bancarias||[]).find(x=>x.id===ev.b.conta_id);
@@ -3334,7 +3455,7 @@ function openUltimos(){
       <div style="flex:1;min-width:240px"><strong>✔ Baixa ${money(ev.b.valor)}</strong> ${l?"· "+esc(l.categoria)+(l.descricao?" — "+esc(l.descricao):""):""}
       <small style="display:block">${fmtQuando(ev.quando)} · conta ${esc(c?c.nome:"—")} · baixa de ${fmt(ev.b.data_baixa)}${l?" · "+esc(nomeObra(obra(l.obra_id))):""}</small></div>
       <button class="btn small" type="button" onclick="openTrocarContaBaixa('${ev.b.id}',true)">Trocar de conta</button>
-      <button class="btn small danger" type="button" onclick="desfazerBaixa('${ev.b.id}').then(openUltimos)">Estornar baixa</button></div>`;
+      <button class="btn small danger" type="button" onclick="desfazerBaixa('${ev.b.id}').then(()=>openUltimos(true))">Estornar baixa</button></div>`;
     }
     const l=ev.l;
     return `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
@@ -3343,8 +3464,9 @@ function openUltimos(){
     <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong>
     ${botaoVerArquivo(l)}
     <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
-    <button class="btn small danger" type="button" onclick="deleteLancamento('${l.id}').then(openUltimos)">Excluir</button></div>`;
+    <button class="btn small danger" type="button" onclick="deleteLancamento('${l.id}').then(()=>openUltimos(true))">Excluir</button></div>`;
   }).join("")||'<p class="hint">Nada ainda.</p>'}
+  ${eventos.length>ultimosMostrar?`<div style="padding:12px 0"><button class="btn" type="button" onclick="ultimosMostrar+=80;openUltimos(true)">Ver mais (faltam ${eventos.length-ultimosMostrar})</button></div>`:""}
   <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
 }
 function openBuscaGlobal(){
@@ -3360,16 +3482,20 @@ function renderBuscaGlobal(q){
   q=String(q||"").trim().toLowerCase();
   const el=$("#buscaGlobalResultados"); if(!el) return;
   if(q.length<2){ el.innerHTML='<p class="hint">Digite pelo menos 2 letras ou um valor.</p>'; return; }
-  const achados=(data.lancamentos||[]).filter(l=>buscaLancamento(l,q))
-    .sort(ordemCronologicaAsc("data")).slice(0,50);
-  el.innerHTML=achados.length?achados.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
+  if(q!==buscaUltima){ buscaUltima=q; buscaMostrar=50; }
+  const todosAchados=(data.lancamentos||[]).filter(l=>buscaLancamento(l,q))
+    .sort(ordemCronologicaAsc("data"));
+  const achados=todosAchados.slice(0,buscaMostrar);
+  el.innerHTML=(todosAchados.length?`<p class="hint">Mostrando ${achados.length} de ${todosAchados.length} resultado(s).</p>`:"")
+    +(achados.length?achados.map(l=>`<div style="display:flex;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
     <div style="flex:1;min-width:220px"><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
     <small style="display:block">${fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))} · ${valorAberto(l)>0.004?"em aberto "+money(valorAberto(l)):"baixado"}</small>${infoBaixaHtml(l)}</div>
     <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(l.valor)}</strong>
     <button class="btn small" type="button" onclick="openObraReport('${l.obra_id}')">Abrir obra</button>
     ${botaoVerArquivo(l)}
     <button class="btn small" type="button" onclick="openMovimentacaoForm('${l.id}')">Editar</button>
-  </div>`).join(""):'<p class="hint">Nada encontrado.</p>';
+  </div>`).join(""):'<p class="hint">Nada encontrado.</p>')
+    +(todosAchados.length>achados.length?`<div style="padding:12px 0"><button class="btn" type="button" onclick="buscaMostrar+=50;renderBuscaGlobal(buscaUltima)">Ver mais (faltam ${todosAchados.length-achados.length})</button></div>`:"");
 }
 async function duplicarLancamento(id){
   const l=(data.lancamentos||[]).find(x=>x.id===id); if(!l) return;
@@ -3393,7 +3519,7 @@ function openOcorrencias(dia){
     if(!noDia(h.created_at)) continue;
     const dados=h.dados_novos||h.dados_anteriores||{};
     const ACAO={insert:"➕ criou",update:"✏️ alterou",delete:"🗑️ excluiu"};
-    const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"encaixe",equipe_membros:"acesso da equipe",bloqueios:"bloqueio de dia",lancamentos:"lançamento",categorias_financeiras:"categoria",subcontratados:"subcontratado",baixas:"baixa",contas_bancarias:"conta",lembretes:"lembrete",contatos:"contato"};
+    const TABELA={pessoas:"pessoa",obras:"obra",alocacoes:"encaixe",equipe_membros:"acesso da equipe",bloqueios:"bloqueio de dia",lancamentos:"lançamento",categorias_financeiras:"categoria",subcontratados:"subcontratado",baixas:"baixa",contas_bancarias:"conta",transferencias_contas:"transferência entre contas",lembretes:"lembrete",contatos:"contato"};
     const nome=h.tabela==="lancamentos"
       ? `${dados.tipo==="entrada"?"⬆️ Entrada":"⬇️ Saída"} · ${dados.categoria||""}${Number(dados.valor)>0?" · "+money(dados.valor):""}${dados.descricao?" · "+dados.descricao:""}`
       : (dados.nome||dados.member_email||dados.motivo||dados.texto||"");
@@ -4822,6 +4948,8 @@ async function openMovimentacaoForm(id=null){
     arquivoRemover.hidden=!f && !(atual?.arquivo_path && !removerArquivoAtual);
     arquivoInfo.textContent=f
       ? `📎 ${f.name} (${formatBytes(f.size)}) — será reduzido/comprimido ao salvar.`
+      : atual && arquivoExpirado(atual) && (atual.arquivo_path||atual.arquivo_nome) && !removerArquivoAtual
+        ? FRASE_ARQUIVO_EXPIRADO
       : atual?.arquivo_path && !removerArquivoAtual
         ? `📎 Arquivo atual: ${atual.arquivo_nome||"comprovante"} (${formatBytes(atual.arquivo_tamanho)}). Envie outro para trocar.`
         : uploadDisponivel
@@ -4894,6 +5022,9 @@ async function openMovimentacaoForm(id=null){
         rec.arquivo_nome=removerArquivoAtual?"":(atual?.arquivo_nome||"");
         rec.arquivo_tipo=removerArquivoAtual?"":(atual?.arquivo_tipo||"");
         rec.arquivo_tamanho=removerArquivoAtual?0:(atual?.arquivo_tamanho||0);
+      }
+      if(arquivo && arquivoExpiradoData(rec.data)){
+        throw new Error(FRASE_ARQUIVO_EXPIRADO+" Este lançamento já passou dos 4 meses, então o arquivo não foi enviado.");
       }
       if(arquivo){
         if(!canEdit()) throw new Error("Seu acesso é somente leitura (leitor).");
