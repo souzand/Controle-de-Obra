@@ -3794,9 +3794,12 @@ function renderCashFlow(){
   const hojeIso=iso(new Date());
   const limitePeriodo={hoje:hojeIso,amanha:iso(new Date(Date.now()+864e5)),
     semana:iso(new Date(Date.now()+7*864e5)),mes:iso(new Date(Date.now()+30*864e5))}[cashPeriodo];
+  const totalAbertas=(data.lancamentos||[]).filter(l=>valorAberto(l)>0.004).length;
   const abertas=(data.lancamentos||[]).filter(l=>valorAberto(l)>0.004)
     .filter(l=>buscaLancamento(l,cashBusca.trim().toLowerCase()))
     .filter(l=>!cashTipo||l.tipo===cashTipo)
+    .filter(l=>!cashVencDe||String(l.data_vencimento||l.data)>=cashVencDe)
+    .filter(l=>!cashVencAte||String(l.data_vencimento||l.data)<=cashVencAte)
     .filter(l=>!limitePeriodo||String(l.data_vencimento||l.data)<=limitePeriodo)
     .sort(ordemVencimentoAsc);
   const contaOptions='<option value="">Selecione a conta</option>'+contas.map(c=>`<option value="${c.id}">${esc(c.nome)}${c.banco?" — "+esc(c.banco):""}</option>`).join("");
@@ -3819,7 +3822,7 @@ function renderCashFlow(){
   </div>
   <div class="relatorio" style="margin:14px 16px 0">
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
-      <p style="font-size:15px;margin:0"><strong>⏳ Em aberto</strong> <span class="hint">(${abertas.length} lançamento(s) aguardando baixa — marque vários para baixar de uma vez na mesma conta)</span></p>
+      <p style="font-size:15px;margin:0"><strong>⏳ Em aberto</strong> <span class="hint">(${abertas.length} de ${totalAbertas} lançamento(s) aguardando baixa — marque vários para baixar de uma vez na mesma conta)</span></p>
       <div style="display:flex;flex-direction:column;gap:8px;align-items:stretch">
         <button class="btn primary" type="button" onclick="openMovimentacaoForm()">+ Novo lançamento</button>
         <button class="btn" type="button" onclick="openUltimos()">🕘 Últimos lançamentos</button>
@@ -3842,6 +3845,13 @@ function renderCashFlow(){
           ${[["","Qualquer data"],["hoje","Hoje"],["amanha","Amanhã"],["semana","7 dias"],["mes","30 dias"]].map(([v,r])=>`<option value="${v}" ${cashPeriodo===v?"selected":""}>${r}</option>`).join("")}</select></div>
       <button class="btn" type="button" onclick="selecionarAbertosVisiveis()">Marcar todos os visíveis</button>
     </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
+      <div class="field" style="margin:0"><label>Vencimento de</label>
+        <input type="date" value="${esc(cashVencDe)}" onchange="cashVencDe=this.value;renderCashFlow()"></div>
+      <div class="field" style="margin:0"><label>Vencimento até</label>
+        <input type="date" value="${esc(cashVencAte)}" onchange="cashVencAte=this.value;renderCashFlow()"></div>
+      <button class="btn btn-limpar-filtros" type="button" onclick="limparFiltrosCash()">✕ Limpar filtro</button>
+    </div>
     ${abertas.length?abertas.map(l=>`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <input type="checkbox" class="baixa-check" value="${l.id}" aria-label="Selecionar para baixa">
       <div style="flex:1;min-width:220px"><strong>${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
@@ -3861,7 +3871,12 @@ function renderCashFlow(){
         oninput="cashBuscaBaixas=this.value;clearTimeout(window._cfbT);window._cfbT=setTimeout(renderCashFlow,400)"></div>
     ${(()=>{const q=semAcento(cashBuscaBaixas.trim());
       const todas=[...(data.baixas||[])].sort(ordemCronologicaDesc("data_baixa"));
-      const achadas=!q?todas.slice(0,30):todas.filter(b=>{
+      const filtroBaixaAtivo=!!(q||cashVencDe||cashVencAte);
+      const achadas=!filtroBaixaAtivo?todas.slice(0,30):todas.filter(b=>{
+        const lb=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
+        if(cashVencDe&&String(b.data_baixa)<cashVencDe) return false;
+        if(cashVencAte&&String(b.data_baixa)>cashVencAte) return false;
+        if(!q) return true;
         const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
         const c=(data.contas_bancarias||[]).find(x=>x.id===b.conta_id);
         const texto=semAcento([l?.categoria,l?.descricao,l?nomeObra(obra(l.obra_id)):"",
@@ -3870,7 +3885,7 @@ function renderCashFlow(){
         const num=q.replace(/[^0-9.,]/g,"").replace(",",".");
         return texto.includes(q)||(num&&Math.abs(Number(b.valor||0)-Number(num))<0.005);
       });
-      return (q?`<p class="hint">${achadas.length} baixa(s) encontrada(s) para “${esc(cashBuscaBaixas)}”.</p>`:"")
+      return (filtroBaixaAtivo?`<p class="hint">${achadas.length} baixa(s) encontrada(s) com os filtros${q?` para “${esc(cashBuscaBaixas)}”`:""} (período pela data da baixa).</p>`:"")
         +(achadas.length?achadas.map(b=>{
       const l=(data.lancamentos||[]).find(x=>x.id===b.lancamento_id);
       const c=(data.contas_bancarias||[]).find(x=>x.id===b.conta_id);
@@ -4220,7 +4235,8 @@ let relatorioAtivo="todasobras";
 let relSemanal={inicio:iso(startOfWeek(new Date())),agrupar:"pessoas",abertos:new Set()};
 let carrosAbertos=new Set();
 let obraReportBusca="";
-let cashBusca="",cashTipo="",cashPeriodo="",cashBuscaBaixas="";
+let cashBusca="",cashTipo="",cashPeriodo="",cashBuscaBaixas="",cashVencDe="",cashVencAte="";
+function limparFiltrosCash(){ cashBusca="";cashTipo="";cashPeriodo="";cashBuscaBaixas="";cashVencDe="";cashVencAte=""; renderCashFlow(); }
 function textoLancamento(l){
   return [l.categoria,l.descricao,obra(l.obra_id)?.nome,
     l.pessoa_id?pessoa(l.pessoa_id)?.nome:"",l.subcontratado_id?subcontratado(l.subcontratado_id)?.nome:"",
