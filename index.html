@@ -578,7 +578,7 @@ function seloPrioridadeSub(l){
   return `<small style="display:block">⭐ Projeto recebido ${pctTxt} (${money(pr.recebido)} de ${money(pr.total)}) · <strong>prioridade parcial: pagar ${money(pr.liberado)}</strong> — <button class="btn small" type="button" onclick="alternarModoSub('${l.id}')">Pagar tudo no final</button></small>`;
 }
 function ehTransferencia(l){
-  return ["transferência","transferencia"].includes(String(l.categoria||"").toLowerCase());
+  return chaveCanonica(l.categoria)==="transferencia";
 }
 function obraFinanceiro(o){
   const lancs=(data.lancamentos||[]).filter(l=>l.obra_id===o.id&&!ehTransferencia(l));
@@ -631,15 +631,61 @@ function hasConflict(list, alloc){
 function money(v){
   return Number(v||0).toLocaleString("en-US",{style:"currency",currency:"USD"});
 }
-function isOverhead(o){ return ["overhead","overhead/administrativo"].includes((o?.nome||"").trim().toLowerCase()); }
+/* Chave canonica: ignora acento, caixa e espacos (inclusive ao redor
+   de "/" e "-"). "Combustivel", "Combustível" e " combustivel " sao a
+   MESMA categoria; idem pessoas/carros nos agrupamentos. */
+function chaveCanonica(t){
+  return String(t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+    .toLowerCase().trim().replace(/\s+/g," ")
+    .replace(/\s*\/\s*/g,"/").replace(/\s*-\s*/g,"-");
+}
+/* Grafia certa de cada categoria conhecida (lista do Anderson +
+   categorias criadas nas importacoes). */
+const CATEGORIA_CANONICA={};
+for(const nome of [...CATEGORIAS_MOVIMENTACAO,
+  "Transferência","Comissão","Eventos Internos","IA e Aplicativos","Marketing",
+  "Aquisições","Conta telefônica - Internet","Crédito para empresa","Tips",
+  "Despesas gerais do negócio","Seguro - Exceto mão de obra","Helper"])
+  CATEGORIA_CANONICA[chaveCanonica(nome)]=nome;
+Object.assign(CATEGORIA_CANONICA,{
+  "materias":"Materiais",
+  "despesas gerais negocio":"Despesas gerais do negócio",
+  "conta telefonica-internet":"Conta telefônica - Internet",
+  "credito para empresa":"Crédito para empresa",
+  "seguro-mao de obra":"Seguro - Mão de obra"
+});
+function categoriaCanonica(nome){
+  const limpo=String(nome||"").trim().replace(/\s+/g," ");
+  return CATEGORIA_CANONICA[chaveCanonica(limpo)]||limpo;
+}
+/* Overhead por marca interna (obras.eh_overhead, SQL lote 2): renomear
+   nao quebra e outra obra com "overhead" no nome nao vira administrativo.
+   Antes do SQL (coluna ausente), cai para o reconhecimento pelo nome. */
+function isOverhead(o){
+  if(!o) return false;
+  if(o.eh_overhead===true) return true;
+  if(o.eh_overhead===false) return false;
+  return ["overhead","overhead/administrativo"].includes((o.nome||"").trim().toLowerCase());
+}
 function nomeObra(o){ return isOverhead(o)?"Overhead/Administrativo":(o?.nome||""); }
+/* Coluna ja existe no banco? (documento/email do lote 2). Sem login ou
+   local, sempre sim. Com login, olha os registros carregados. */
+function colunaExiste(tabela,coluna){
+  if(!supabaseClient||!currentUser) return true;
+  const lista=data[tabela]||[];
+  return !lista.length||lista.some(r=>coluna in r);
+}
+/* Uma categoria so por chave canonica, valendo para entrada E saida:
+   categoria nao fica presa a tipo (material de cliente entra como
+   entrada Materiais; devolucao entra na mesma categoria). */
 function categoriasMovimentacao(){
   const seen=new Set(), out=[];
   const custom=(data.categorias_financeiras||[])
     .map(c=>c.nome).sort((x,y)=>x.localeCompare(y));
   for(const nome of [...CATEGORIAS_MOVIMENTACAO,...custom]){
-    const key=String(nome||"").trim().toLowerCase();
-    if(key && !seen.has(key)){ seen.add(key); out.push(String(nome).trim()); }
+    const canonica=categoriaCanonica(nome);
+    const key=chaveCanonica(canonica);
+    if(key && !seen.has(key)){ seen.add(key); out.push(canonica); }
   }
   return out;
 }
@@ -1099,13 +1145,19 @@ async function ensureOverhead(){
   if(existing) return existing;
   if(supabaseClient && currentUser && !canEdit()) return null;
   const today=new Date();
-  return persist("obras",{
+  const rec={
     id:uid(),nome:"Overhead/Administrativo",cliente:"Empresa",
     endereco:"Custos diretos da empresa",cidade:"",
     data_inicio:iso(today),data_fim:iso(addDays(today,364)),
-    status:"andamento",cor:"#334155",
+    status:"andamento",cor:"#334155",eh_overhead:true,
     observacoes:"Custos diretos da empresa (overhead), sem obra de cliente."
-  });
+  };
+  try{ return await persist("obras",rec); }
+  catch(e){ // banco ainda sem a coluna eh_overhead (SQL lote 2)
+    if(!/eh_overhead/.test(String(e.message||e))) throw e;
+    delete rec.eh_overhead;
+    return persist("obras",rec);
+  }
 }
 
 let obraReportFiltro={tipo:"tudo",valor:""};
@@ -1233,6 +1285,8 @@ function cartaoPessoa(p){
     <p><span class="chip">${registro?"📌 Só registro — não aparece na Semana":"👷 Equipe"}</span></p>
     ${p.funcao?`<p>${esc(p.funcao)}</p>`:""}
     <p>📱 ${esc(p.telefone||"Telefone não informado")}</p>
+    ${p.email_ponto?`<p>✉️ ${esc(p.email_ponto)}</p>`:""}
+    ${p.documento?`<p>🪪 ${esc(p.documento)}</p>`:""}
     ${p.no_grupo_whatsapp?'<p><span class="chip">📲 Participante do grupo</span></p>':""}
     ${p.observacoes?`<p>${esc(p.observacoes)}</p>`:""}
     ${registro?"":`<div class="chips"><span class="chip">${free} dia(s) livre(s) nesta semana</span></div>`}
@@ -1249,6 +1303,7 @@ function cartaoSub(x){
     <div class="card-head"><h3>🤝 ${esc(x.nome)}</h3>${ativoSelect("subcontratados",x)}</div>
     <p><span class="chip">🤝 Subcontratado</span></p>
     <p>📱 ${esc(x.telefone||"Telefone não informado")}</p>
+    ${x.email?`<p>✉️ ${esc(x.email)}</p>`:""}
     ${x.documento?`<p>🪪 ${esc(x.documento)}</p>`:""}
     ${x.descricao?`<p>${esc(x.descricao)}</p>`:""}
     <div class="fin-summary">
@@ -1281,17 +1336,53 @@ function renderContatos(){
 
 /* Pessoas/subcontratados duplicados: nome curto x nome completo
    (ex.: Wallace x Wallace Teixeira). Fusao com confirmacao. */
+function distanciaEdicao(a,b){
+  const m=a.length,n=b.length;
+  if(Math.abs(m-n)>2) return 99;
+  const dp=Array.from({length:m+1},(_,i)=>[i,...Array(n).fill(0)]);
+  for(let j=0;j<=n;j++) dp[0][j]=j;
+  for(let i=1;i<=m;i++) for(let j=1;j<=n;j++)
+    dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(a[i-1]===b[j-1]?0:1));
+  return dp[m][n];
+}
+/* Pares provaveis da mesma pessoa: nome curto x completo (Wallace x
+   Wallace Teixeira, Jose x Jose Marcos) e grafia parecida (Jeferson x
+   Jefferson, Kaynan x Kainan, Franscisco x Francisco). So DETECTA:
+   juntar e sempre confirmacao par a par do Anderson. 00001-ND nao e
+   pessoa (marcador sem pessoa) e nunca entra. */
 function paresDuplicados(lista){
-  const norm=n=>semAcento(n).trim().replace(/\s+/g," ");
-  const pares=[];
-  const usados=new Set();
-  const ordenada=[...lista].sort((a,b)=>norm(b.nome).length-norm(a.nome).length);
+  const norm=n=>chaveCanonica(n);
+  const ehND=x=>/^(\d+-)?nd$/.test(norm(x.nome))||norm(x.nome)==="00001-nd";
+  const uso=x=>(data.alocacoes||[]).filter(a=>a.pessoa_id===x.id||a.subcontratado_id===x.id).length
+    +(data.lancamentos||[]).filter(l=>l.pessoa_id===x.id||l.subcontratado_id===x.id).length;
+  const grafiaRuim=n=>/franscisco|jeferson(?!f)|kainan/.test(norm(n))?1:0;
+  const candidatos=(lista||[]).filter(x=>!ehND(x)&&norm(x.nome));
+  const pares=[], usados=new Set();
+  const ordenada=[...candidatos].sort((a,b)=>
+    grafiaRuim(a.nome)-grafiaRuim(b.nome)
+    || norm(b.nome).length-norm(a.nome).length || uso(b)-uso(a));
   for(const maior of ordenada){
     if(usados.has(maior.id)) continue;
     for(const menor of ordenada){
       if(menor.id===maior.id||usados.has(menor.id)) continue;
-      const a=norm(menor.nome),b=norm(maior.nome);
-      if(a&&b.startsWith(a+" ")){ pares.push({fica:maior,sai:menor}); usados.add(menor.id); usados.add(maior.id); break; }
+      const a=norm(menor.nome), b=norm(maior.nome);
+      const pa=a.split(" "), pb=b.split(" ");
+      const prefixo=b.startsWith(a+" ")||a.startsWith(b+" ");
+      const primeiroParecido=distanciaEdicao(pa[0],pb[0])<=1 && pa[0].length>=4;
+      const restoCompativel=pa.length===1||pb.length===1
+        || pa.slice(1).join(" ")===pb.slice(1).join(" ")
+        || distanciaEdicao(pa.slice(1).join(" "),pb.slice(1).join(" "))<=2;
+      const nomeTodoParecido=distanciaEdicao(a,b)<=2 && a.length>=5;
+      if(!(prefixo||(primeiroParecido&&restoCompativel)||nomeTodoParecido)) continue;
+      // Fica: grafia certa, depois nome mais completo, depois mais usado.
+      const fica=grafiaRuim(maior.nome)!==grafiaRuim(menor.nome)
+        ? (grafiaRuim(maior.nome)<grafiaRuim(menor.nome)?maior:menor)
+        : b.length!==a.length ? (b.length>a.length?maior:menor)
+        : uso(maior)>=uso(menor)?maior:menor;
+      const sai=fica===maior?menor:maior;
+      pares.push({fica,sai});
+      usados.add(fica.id); usados.add(sai.id);
+      break;
     }
   }
   return pares;
@@ -1301,31 +1392,85 @@ function openJuntarDuplicadas(){
   const paresS=paresDuplicados(data.subcontratados||[]);
   const linha=(par,tipo)=>`<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line)">
     <div style="flex:1;min-width:240px"><strong>${esc(par.sai.nome)}</strong> → juntar em <strong>${esc(par.fica.nome)}</strong>
-    <small style="display:block">${tipo} · encaixes, lançamentos e bloqueios passam para ${esc(par.fica.nome)}; telefone/e-mail preenchidos são mantidos.</small></div>
+    <small style="display:block">${tipo} · encaixes, lançamentos e bloqueios passam para ${esc(par.fica.nome)}; encaixe duplicado no mesmo dia/período vira um só; telefone/e-mail/documento preenchidos são mantidos.</small></div>
     <button class="btn small primary" type="button" onclick="juntarDuplicada('${tipo==="Subcontratado"?"subcontratados":"pessoas"}','${par.fica.id}','${par.sai.id}')">Juntar</button></div>`;
   openModal(`<h2>🔀 Juntar duplicadas</h2>
-  <p class="sub">Mesma pessoa cadastrada com nome curto e nome completo. Confira cada par antes de juntar — homônimos diferentes não devem ser juntados.</p>
+  <p class="sub">Mesma pessoa cadastrada duas vezes (nome curto × completo ou grafia parecida). Confira cada par antes de juntar — homônimos diferentes não devem ser juntados.</p>
   ${paresP.map(par=>linha(par,"Pessoa")).join("")}
   ${paresS.map(par=>linha(par,"Subcontratado")).join("")}
-  ${!paresP.length&&!paresS.length?'<p class="hint">Nenhuma duplicidade de nome curto × nome completo encontrada. 🎉</p>':""}
+  ${!paresP.length&&!paresS.length?'<p class="hint">Nenhuma duplicidade encontrada. 🎉</p>':""}
   <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
 }
+/* Fusao sem travar em "ja alocado nesse periodo": encaixe do cadastro
+   que sai que cai no mesmo dia/período de um encaixe de quem fica e o
+   MESMO dia de trabalho — vira um so (o duplicado some, sem bloquear).
+   Trecho de encaixe fora do conflito e mantido (recortado se preciso).
+   Lancamento automatico do encaixe duplicado: sem baixa e sem edicao
+   manual some junto (nao dobra o pagamento); com baixa/manual fica,
+   so muda a pessoa. */
 async function juntarDuplicada(tabela,ficaId,saiId){
   const lista=data[tabela]||[];
   const fica=lista.find(x=>x.id===ficaId), sai=lista.find(x=>x.id===saiId);
   if(!fica||!sai) return;
-  if(!confirm(`Juntar "${sai.nome}" em "${fica.nome}"?\n\nEncaixes, lançamentos e bloqueios de ${sai.nome} passam para ${fica.nome} e o cadastro duplicado some.`)) return;
+  if(!confirm(`Juntar "${sai.nome}" em "${fica.nome}"?\n\nEncaixes, lançamentos e bloqueios de ${sai.nome} passam para ${fica.nome}, encaixe duplicado no mesmo dia vira um só e o cadastro duplicado some.`)) return;
   const chave=tabela==="pessoas"?"pessoa_id":"subcontratado_id";
   try{
-    for(const t of ["alocacoes","lancamentos","bloqueios","lembretes"]){
-      for(const r of (data[t]||[]).filter(x=>x[chave]===saiId))
-        await persist(t,{...r,[chave]:ficaId});
+    const encaixesFica=(data.alocacoes||[]).filter(a=>a[chave]===ficaId);
+    const encaixesSai=(data.alocacoes||[]).filter(a=>a[chave]===saiId);
+    const duplicados=new Set();
+    for(const a of encaixesSai){
+      // Dias do encaixe que conflitam com quem fica (mesmo periodo).
+      const conflitos=[];
+      for(let d=a.data_inicio; d<=a.data_fim; d=addDaysIso(d,1)){
+        if(encaixesFica.some(f=>f.data_inicio<=d&&f.data_fim>=d
+            &&periodosSobrepoem(periodoDe(f),periodoDe(a))))
+          conflitos.push(d);
+      }
+      if(!conflitos.length){
+        await persist("alocacoes",{...a,[chave]:ficaId});
+        encaixesFica.push({...a,[chave]:ficaId});
+        continue;
+      }
+      duplicados.add(a.id);
+      // Trechos livres do encaixe (fora dos dias de conflito) ficam.
+      let trechoIni=null;
+      const trechos=[];
+      for(let d=a.data_inicio; ; d=addDaysIso(d,1)){
+        const livre=d<=a.data_fim&&!conflitos.includes(d);
+        if(livre&&!trechoIni) trechoIni=d;
+        if(!livre&&trechoIni){ trechos.push([trechoIni,addDaysIso(d,-1)]); trechoIni=null; }
+        if(d>a.data_fim) break;
+      }
+      for(const [ini,fim] of trechos){
+        const novo={...a,id:uid(),[chave]:ficaId,data_inicio:ini,data_fim:fim};
+        await persist("alocacoes",novo);
+        encaixesFica.push(novo);
+      }
+    }
+    // Lancamentos: os do encaixe duplicado nao dobram o pagamento.
+    for(const l of (data.lancamentos||[]).filter(x=>x[chave]===saiId)){
+      if(l.alocacao_id&&duplicados.has(l.alocacao_id)
+          &&Number(l.valor_baixado||0)<=0.004&&!l.manual){
+        await removeRecord("lancamentos",l.id);
+      }else{
+        await persist("lancamentos",{...l,[chave]:ficaId,
+          alocacao_id:l.alocacao_id&&duplicados.has(l.alocacao_id)?null:l.alocacao_id});
+      }
+    }
+    for(const id of duplicados) await removeRecord("alocacoes",id);
+    for(const t of ["bloqueios","lembretes"]){
+      for(const r of (data[t]||[]).filter(x=>x[chave]===saiId)){
+        const igual=(data[t]||[]).some(x=>x[chave]===ficaId
+          &&x.data_inicio===r.data_inicio&&x.data_fim===r.data_fim);
+        if(igual&&t==="bloqueios") await removeRecord(t,r.id);
+        else await persist(t,{...r,[chave]:ficaId});
+      }
     }
     if(tabela==="subcontratados")
       for(const o of (data.obras||[]).filter(x=>x.subcontratado_id===saiId))
         await persist("obras",{...o,subcontratado_id:ficaId});
     const mesclado={...fica};
-    for(const campo of ["telefone","email_ponto","documento","descricao","funcao","data_inicio"])
+    for(const campo of ["telefone","email_ponto","email","documento","descricao","funcao","data_inicio"])
       if(!mesclado[campo]&&sai[campo]) mesclado[campo]=sai[campo];
     if(sai.precisa_ponto) mesclado.precisa_ponto=true;
     if(sai.no_grupo_whatsapp) mesclado.no_grupo_whatsapp=true;
@@ -1770,7 +1915,7 @@ async function sincronizarLancamentos(){
         existentes.find(l=>!usados.has(l.id) && l.data===des.data && l.obra_id===des.obra_id);
       const payload={
         obra_id:des.obra_id,tipo:"saida",
-        categoria:des.categoria||(tabela==="subcontratados"?"SubContratados":"Mão de Obra"),
+        categoria:categoriaCanonica(des.categoria)||(tabela==="subcontratados"?"SubContratados":"Mão de Obra"),
         valor:des.valor,data:des.data,
         data_vencimento:tercaSeguinte(des.data),
         competencia:des.data.slice(0,7),
@@ -3336,8 +3481,8 @@ function dadosExportacaoPlanilha(){
     return (a&&m&&d)?new Date(a,m-1,d,12):"";
   };
   const tipoPlanilha=t=>t==="entrada"?"Entrada":"Saida";
-  const categoriaPlanilha=c=>String(c||"").trim().toLowerCase()==="transferência"
-    ?"Transferencia":String(c||"");
+  const categoriaPlanilha=c=>chaveCanonica(c)==="transferencia"
+    ?"Transferencia":categoriaCanonica(c);
   const situacaoPlanilha=s=>({andamento:"Em andamento",concluida:"Concluido",
     planejada:"Planejada",pausada:"Pausada",cancelada:"Cancelada"})[s]||s||"";
   const pessoaPlanilha=l=>nomePessoaLancamento(l)||"00001-ND";
@@ -3383,7 +3528,7 @@ function dadosExportacaoPlanilha(){
       :recebido<=0.004?"A receber":"Pago Parcial";
     const materiais=o.status==="andamento"
       ?(data.lancamentos||[]).filter(l=>l.obra_id===o.id&&l.tipo==="saida"
-          &&categoriaPlanilha(l.categoria)==="Materias")
+          &&ehMaterial(l))
           .reduce((t,l)=>t+Number(l.valor||0),0)*(valor?aReceber/valor:1)
       :0;
     return [regPorObra.get(o.id),dataCel(o.data_inicio),o.nome,"Entrada",
@@ -3529,8 +3674,8 @@ function dadosRelatorioSemanal(){
   for(const l of lancs){
     let chave,nome,ordem=0;
     if(relSemanal.agrupar==="categorias"){
-      nome=String(l.categoria||"").trim()||"Sem categoria";
-      chave="cat:"+nome.toLowerCase(); ordem=nome==="Sem categoria"?99:0;
+      nome=categoriaCanonica(l.categoria)||"Sem categoria";
+      chave="cat:"+chaveCanonica(nome); ordem=nome==="Sem categoria"?99:0;
     }else if(relSemanal.agrupar==="centro"){
       const o=obra(l.obra_id);
       nome=o?nomeObra(o):"Sem obra / centro de custo";
@@ -3756,9 +3901,14 @@ function passaFiltroRel(l,opts={}){
     }
   }
   if(obrasFiltroRel.size&&!obrasFiltroRel.has(l.obra_id)) return false;
-  if(relFiltro.pessoas.size&&!relFiltro.pessoas.has(nomePessoaRel(l))) return false;
+  if(relFiltro.pessoas.size){
+    const chavePessoa=l.pessoa_id?"pessoa:"+l.pessoa_id
+      :l.subcontratado_id?"sub:"+l.subcontratado_id:"sem-pessoa";
+    if(!relFiltro.pessoas.has(chavePessoa)) return false;
+  }
   if(relFiltro.carros.size&&!relFiltro.carros.has(nomeCarro(l.carro))) return false;
-  if(relFiltro.categorias.size&&!relFiltro.categorias.has(l.categoria)) return false;
+  if(relFiltro.categorias.size
+      &&!relFiltro.categorias.has(categoriaCanonica(l.categoria))) return false;
   if(relFiltro.tipo&&l.tipo!==relFiltro.tipo) return false;
   if(relFiltro.situacao){
     const bx=Number(l.valor_baixado||0),v=Number(l.valor||0);
@@ -3830,9 +3980,20 @@ function htmlFiltrosRel(){
     (isOverhead(a)-isOverhead(b))||
     ((STATUS_ORDEM[a.status]??9)-(STATUS_ORDEM[b.status]??9))||
     a.nome.localeCompare(b.nome));
-  const pessoasDisp=[...new Set((data.lancamentos||[]).map(nomePessoaRel))].sort();
+  const pessoasDispMap=new Map();
+  for(const l of (data.lancamentos||[])){
+    const chave=l.pessoa_id?"pessoa:"+l.pessoa_id
+      :l.subcontratado_id?"sub:"+l.subcontratado_id:null;
+    if(chave&&!pessoasDispMap.has(chave))
+      pessoasDispMap.set(chave,nomePessoaRel(l)
+        +(l.subcontratado_id?" (subcontratado)":""));
+  }
+  const pessoasDisp=[...pessoasDispMap.entries()]
+    .map(([valor,rotulo])=>({valor,rotulo}))
+    .sort((a,b)=>a.rotulo.localeCompare(b.rotulo,"pt-BR"));
   const carrosDisp=[...new Set((data.lancamentos||[]).map(l=>nomeCarro(l.carro)).filter(Boolean))].sort();
-  const catsDisp=[...new Set((data.lancamentos||[]).filter(l=>!ehTransferencia(l)).map(l=>l.categoria).filter(Boolean))].sort();
+  const catsDisp=[...new Set((data.lancamentos||[]).filter(l=>!ehTransferencia(l))
+    .map(l=>categoriaCanonica(l.categoria)).filter(Boolean))].sort();
   const multi=(campo,rotulo,opcoes,conjunto,rotuloOpcao)=>`
     <div class="field" style="margin:0;min-width:190px;flex:1"><label>${rotulo}</label>
       <select onchange="relFiltroAdd('${campo}',this.value)">
@@ -3841,7 +4002,8 @@ function htmlFiltrosRel(){
           .map(o=>`<option value="${esc(o.valor)}">${esc(rotuloOpcao?rotuloOpcao(o):o.valor)}</option>`).join("")}
       </select>
       ${conjunto.size?`<p style="margin:6px 0 0">${[...conjunto].map(v=>
-        `<span class="status" style="margin-right:6px">${esc(campo==="obras"?nomeObra(obra(v)):v)}
+        `<span class="status" style="margin-right:6px">${esc(campo==="obras"?nomeObra(obra(v))
+          :campo==="pessoas"?(opcoes.find(o=>o.valor===v)?.rotulo||v):v)}
          <button type="button" class="linklike" title="Tirar do filtro"
            onclick="relFiltroRemover('${campo}',this.dataset.v)" data-v="${esc(v)}">✕</button></span>`).join("")}</p>`:""}
     </div>`;
@@ -3891,7 +4053,7 @@ function htmlFiltrosRel(){
       ${multi("obras","Obras (uma ou várias)",
         obrasOrdenadas.map(o=>({valor:o.id,obra:o})),obrasFiltroRel,
         o=>nomeObra(o.obra)+" ("+(STATUS[o.obra.status]||o.obra.status)+")")}
-      ${multi("pessoas","Pessoas / subcontratados",pessoasDisp.map(v=>({valor:v})),relFiltro.pessoas)}
+      ${multi("pessoas","Pessoas / subcontratados",pessoasDisp,relFiltro.pessoas,o=>o.rotulo)}
       ${multi("carros","Carros",carrosDisp.map(v=>({valor:v})),relFiltro.carros)}
       ${multi("categorias","Categorias (uma ou várias)",catsDisp.map(v=>({valor:v})),relFiltro.categorias)}
     </div>
@@ -4020,9 +4182,9 @@ function renderRelatorios(){
           if(!doTipo.length) continue;
           html+=linha(`&nbsp;&nbsp;&nbsp;${tipo==="entrada"?"⬆️ Entrada":"⬇️ Saída"}`,
             [money(soma(l=>l.tipo===tipo)),money(baixado(l=>l.tipo===tipo)),money(abertoSoma(l=>l.tipo===tipo))],true);
-          const cats=[...new Set(doTipo.map(l=>l.categoria))].sort();
+          const cats=[...new Set(doTipo.map(l=>categoriaCanonica(l.categoria)))].sort();
           for(const cat of cats){
-            const daCat=doTipo.filter(l=>l.categoria===cat)
+            const daCat=doTipo.filter(l=>categoriaCanonica(l.categoria)===cat)
               .sort(ordemCronologicaAsc("data"));
             const chaveCat="obra:"+o.id+":"+tipo+":"+cat;
             const catAberta=relAbertos.has(chaveCat);
@@ -4128,8 +4290,10 @@ function renderRelatorios(){
     const grupos=agruparPorPeriodo(base,relComparativoModo);
     const ultimos=relComparativoModo==="mes"?grupos.slice(-12):grupos;
     const porCat=new Map();
-    for(const l of lancs.filter(x=>x.tipo==="saida"))
-      porCat.set(l.categoria,(porCat.get(l.categoria)||0)+Number(l.valor||0));
+    for(const l of lancs.filter(x=>x.tipo==="saida")){
+      const cat=categoriaCanonica(l.categoria);
+      porCat.set(cat,(porCat.get(cat)||0)+Number(l.valor||0));
+    }
     const cats=[...porCat.entries()].sort((a,b)=>b[1]-a[1]);
     const totCat=cats.reduce((t,x)=>t+x[1],0);
     return `<div class="relatorio" style="margin:14px 16px 16px">
@@ -4164,21 +4328,37 @@ function renderRelatorios(){
 
   /* ----- Agrupado: pessoa / carro / categoria / obra ----- */
   const htmlAgrupado=()=>{
-    const chaveDe=l=>{
-      if(relAgrupadoPor==="carros") return nomeCarro(l.carro)||"Sem carro";
-      if(relAgrupadoPor==="categorias") return l.categoria||"Sem categoria";
-      if(relAgrupadoPor==="obras") return nomeObra(obra(l.obra_id));
-      return nomePessoaRel(l);
+    // Agrupa pela pessoa/obra DE VERDADE (ID), nao pelo nome escrito:
+    // homonimos nao somam juntos e renomear nao parte o total.
+    const grupoDe=l=>{
+      if(relAgrupadoPor==="carros"){
+        const nome=nomeCarro(l.carro);
+        return nome?{chave:"carro:"+chaveCanonica(nome),nome}:null;
+      }
+      if(relAgrupadoPor==="categorias"){
+        if(!String(l.categoria||"").trim()) return null;
+        const nome=categoriaCanonica(l.categoria);
+        return {chave:"cat:"+chaveCanonica(nome),nome};
+      }
+      if(relAgrupadoPor==="obras"){
+        const o=obra(l.obra_id);
+        return o?{chave:"obra:"+o.id,nome:nomeObra(o)}:null;
+      }
+      if(l.pessoa_id) return {chave:"pessoa:"+l.pessoa_id,
+        nome:pessoa(l.pessoa_id)?.nome||"—"};
+      if(l.subcontratado_id) return {chave:"sub:"+l.subcontratado_id,
+        nome:(subcontratado(l.subcontratado_id)?.nome||"—")+" (subcontratado)"};
+      return null;
     };
     const mapa=new Map();
     for(const l of lancs){
-      const chave=chaveDe(l);
+      const g=grupoDe(l);
       // Grupo vazio nao aparece: sem pessoa/sub, sem carro, sem categoria.
-      if(!chave||chave==="—"||chave==="Sem carro"||chave==="Sem categoria") continue;
-      if(!mapa.has(chave)) mapa.set(chave,[]);
-      mapa.get(chave).push(l);
+      if(!g) continue;
+      if(!mapa.has(g.chave)) mapa.set(g.chave,{nome:g.nome,ls:[]});
+      mapa.get(g.chave).ls.push(l);
     }
-    const grupos=[...mapa.entries()].map(([nome,ls])=>({nome,ls,
+    const grupos=[...mapa.values()].map(({nome,ls})=>({nome,ls,
       entradas:ls.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0),
       saidas:ls.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0)}))
       .filter(g=>g.ls.length&&(g.entradas>0||g.saidas>0))
@@ -4194,7 +4374,7 @@ function renderRelatorios(){
           onclick="relAgrupadoPor='${v}';renderRelatorios()">${r}</button>`).join("")}
     </div>
     ${grupos.length?grupos.map(g=>{
-      const chave="agr:"+relAgrupadoPor+":"+g.nome, aberta=relAbertos.has(chave);
+      const chave="agr:"+relAgrupadoPor+":"+g.nome+":"+g.ls[0].id, aberta=relAbertos.has(chave);
       const resultado=g.entradas-g.saidas;
       return `<div style="border-top:1px solid var(--line);padding:8px 0">
       <p style="margin:4px 0"><strong>${esc(g.nome)}</strong>
@@ -4580,7 +4760,9 @@ async function openMovimentacaoForm(id=null){
   const catSelect=$("#f_mov_categoria");
   const paintCategorias=(selecionada)=>{
     const cats=categoriasMovimentacao();
-    if(atual?.categoria && !cats.includes(atual.categoria)) cats.push(atual.categoria);
+    if(atual?.categoria && !cats.some(c=>chaveCanonica(c)===chaveCanonica(atual.categoria)))
+      cats.push(categoriaCanonica(atual.categoria));
+    selecionada=categoriaCanonica(selecionada);
     catSelect.innerHTML=cats.map(c=>
       `<option value="${esc(c)}" ${c===selecionada?"selected":""}>${esc(c)}</option>`).join("");
   };
@@ -4591,10 +4773,10 @@ async function openMovimentacaoForm(id=null){
     if(!row.hidden) $("#movNovaCategoriaNome").focus();
   };
   $("#movSalvarCategoriaBtn").onclick=async()=>{
-    const nome=$("#movNovaCategoriaNome").value.trim();
+    const nome=categoriaCanonica($("#movNovaCategoriaNome").value);
     if(!nome){ alert("Escreva o nome da nova categoria."); return; }
     try{
-      if(!categoriasMovimentacao().some(c=>c.toLowerCase()===nome.toLowerCase())){
+      if(!categoriasMovimentacao().some(c=>chaveCanonica(c)===chaveCanonica(nome))){
         await persist("categorias_financeiras",{id:uid(),tipo,nome});
       }
       paintCategorias(nome);
@@ -4639,7 +4821,7 @@ async function openMovimentacaoForm(id=null){
   paintArquivo();
   $("#movForm").onsubmit=async e=>{
     e.preventDefault(); const v=formData(e.target);
-    const categoria=(v.categoria||"").trim();
+    const categoria=categoriaCanonica(v.categoria);
     if(!v.obra_id){ alert("Escolha Overhead ou uma obra."); return; }
     const obraLanc=obra(v.obra_id);
     if(!categoria){ alert("Escolha ou cadastre uma categoria."); return; }
@@ -4669,7 +4851,7 @@ async function openMovimentacaoForm(id=null){
       const rec={id:lancamentoId,obra_id:v.obra_id,tipo,categoria,
         data:v.data||atual?.data||iso(new Date()),valor:valorLanc,
         descricao:(v.descricao||"").trim()};
-      if(v.carro || atual?.carro) rec.carro=v.carro||null;
+      if(v.carro || atual?.carro) rec.carro=nomeCarro(v.carro)||null;
       if(!(supabaseClient && currentUser && migrationPendingCash)){
         rec.data_vencimento=v.data_vencimento||rec.data;
         rec.competencia=v.competencia||rec.data.slice(0,7);
@@ -4822,9 +5004,10 @@ function field(label,name,value="",type="text",extra=""){
 function formData(form){ return Object.fromEntries(new FormData(form).entries()); }
 
 function campoCategoria(valor){
-  const cats=[...new Set([...CATEGORIAS_MOVIMENTACAO,
-    ...(data.categorias_financeiras||[]).map(c=>c.nome),
-    ...(valor?[valor]:[])])];
+  const cats=categoriasMovimentacao();
+  if(valor&&!cats.some(c=>chaveCanonica(c)===chaveCanonica(valor)))
+    cats.push(categoriaCanonica(valor));
+  valor=valor?categoriaCanonica(valor):valor;
   return `<div class="field"><label for="f_categoria">Categoria</label>
     <select id="f_categoria" name="categoria">
       <option value="" ${!valor?"selected":""}>— sem categoria —</option>
@@ -4846,6 +5029,7 @@ function openPessoaForm(id=null,tipoNovo=null){
         <option value="nao" ${p.aparece_semana===false?"selected":""}>Não — só registro p/ lembretes</option>
       </select></div>
     ${field("E-mail do Registro de Ponto","email_ponto",p.email_ponto||"","email",'placeholder="e-mail Google que usa no ponto"')}
+    ${field("Documento (EIN, SSN, licença…)","documento",p.documento||"","text",'placeholder="fica só neste card, fora de relatórios e planilhas"')}
     <div class="field"><label class="check"><input type="checkbox" name="precisa_ponto" ${p.precisa_ponto?"checked":""}> Precisa bater ponto</label>
       <span class="hint">Marcado, o app confere se o ponto foi batido e se o local bate com o encaixe do dia.</span></div>
     <div class="field"><label class="check"><input type="checkbox" name="no_grupo_whatsapp" ${p.no_grupo_whatsapp?"checked":""} ${supabaseClient&&currentUser&&migrationPendingWhats?"disabled":""}> Participante do grupo do WhatsApp</label>
@@ -4870,6 +5054,18 @@ function openPessoaForm(id=null,tipoNovo=null){
         recPessoa.email_ponto=v.email_ponto.trim().toLowerCase()||null;
         recPessoa.precisa_ponto=!!v.precisa_ponto;
       }
+      if(colunaExiste("pessoas","documento")) recPessoa.documento=(v.documento||"").trim();
+      else if((v.documento||"").trim()){
+        alert("Para salvar o documento no card, rode primeiro o SQL supabase/lote2-duplicidades-2026-12-29.sql no Supabase do Controle de Obra.");
+        return;
+      }
+      // Aviso de duplicado: mesmo nome/grafia parecida ou mesmo e-mail do ponto.
+      const dupEmail=recPessoa.email_ponto&&data.pessoas.some(x=>x.id!==recPessoa.id
+        &&String(x.email_ponto||"").toLowerCase()===recPessoa.email_ponto);
+      if(dupEmail){ alert("Já existe outra pessoa com esse e-mail do Registro de Ponto. O ponto usa o e-mail para saber quem é quem, então ele precisa ser único."); return; }
+      const dupNome=!id&&data.pessoas.some(x=>chaveCanonica(x.nome)===chaveCanonica(recPessoa.nome)
+        ||paresDuplicados([x,{id:"novo",nome:recPessoa.nome}]).length);
+      if(dupNome&&!confirm(`Já existe um contato com nome igual ou parecido ("${recPessoa.nome}"). Cadastrar mesmo assim?`)) return;
       await persist("pessoas",recPessoa);
       closeModal(); notice("Contato salvo.","ok"); render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
@@ -4891,6 +5087,7 @@ function openSubForm(id=null){
     ${campoCategoria(x.categoria)}
     ${field("Data de início","data_inicio",x.data_inicio||"","date")}
     ${campoTelefone(x.telefone)}
+    ${field("E-mail","email",x.email||"","email",'placeholder="e-mail do subcontratado"')}
     ${field("Documento","documento",x.documento,"text",'placeholder="EIN, SSN, licença…"')}
     <div class="field full"><label for="f_descricao">Descrição</label>
       <textarea id="f_descricao" name="descricao" placeholder="O que ele faz, especialidade, observações…">${esc(x.descricao||"")}</textarea></div>
@@ -4906,8 +5103,13 @@ function openSubForm(id=null){
       if(x.ordem!=null) rec.ordem=x.ordem;
       if(x.ativo!==undefined) rec.ativo=x.ativo;
       if(!(supabaseClient && currentUser && migrationPendingCash)){
-        rec.categoria=v.categoria||null;
+        rec.categoria=v.categoria?categoriaCanonica(v.categoria):null;
         rec.data_inicio=v.data_inicio||null;
+      }
+      if(colunaExiste("subcontratados","email")) rec.email=(v.email||"").trim().toLowerCase();
+      else if((v.email||"").trim()){
+        alert("Para salvar o e-mail no card, rode primeiro o SQL supabase/lote2-duplicidades-2026-12-29.sql no Supabase do Controle de Obra.");
+        return;
       }
       await persist("subcontratados",rec);
       closeModal(); notice("Subcontratado salvo.","ok"); render();
