@@ -286,13 +286,14 @@
   <section id="view-contatos" style="display:none">
     <div class="panel">
       <div class="panel-head">
-        <div><h2>Contatos</h2><p>Todo mundo num lugar só: equipe, subcontratados e quem é só registro (nome e telefone para os lembretes, sem aparecer na Semana).</p></div>
+        <div><h2>Contatos</h2><p>Todo mundo num lugar só, separado por tipo: equipe e subcontratados aparecem na Semana; clientes e fornecedores ficam só aqui.</p></div>
         <div class="spacer"></div>
         <select id="filtroTipoContato" aria-label="Filtrar contatos por tipo">
           <option value="">Todos</option>
           <option value="equipe">👷 Equipe</option>
-          <option value="subcontratado">🤝 Subcontratados</option>
-          <option value="registro">📌 Só registro</option>
+          <option value="subcontratado">🤝 Subcontratado</option>
+          <option value="cliente">🧑‍💼 Cliente</option>
+          <option value="fornecedor">🏭 Fornecedor</option>
         </select>
         <input type="search" id="searchContatos" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="Buscar nome, função ou telefone…">
         <button class="btn" type="button" onclick="openJuntarDuplicadas()">🔀 Juntar duplicadas</button>
@@ -471,6 +472,7 @@ data.lembretes = data.lembretes || [];
 data.carros = data.carros || [];
 let excluidos = JSON.parse(localStorage.getItem("obra_excluidos_v1") || '{"obras":[],"pessoas":[],"subcontratados":[],"lancamentos":[]}');
 let migrationPendingLote5 = false;
+let migrationPendingTipoContato = false;
 let migrationPendingBloqueios = false;
 let migrationPendingFinanceiro = false;
 let migrationPendingUpload = false;
@@ -948,7 +950,7 @@ function renderStats(){
   if(view!=="semana") return;
   const days=visibleDays();
   const weekIsoStart=iso(days[0]), weekIsoEnd=iso(days[days.length-1]);
-  const activePeople=data.pessoas.filter(p=>p.ativo!==false && p.aparece_semana!==false);
+  const activePeople=data.pessoas.filter(p=>p.ativo!==false && tipoContatoPessoa(p)==="equipe");
   let free=0, busyPeople=new Set(), conflicts=0;
   activePeople.forEach(p=>days.forEach(d=>{
     const list=allocsOn(p.id,iso(d));
@@ -998,15 +1000,19 @@ function renderBoard(){
 
   const temEncaixeSemana=(tabela,id)=>days.some(d=>
     (tabela==="subcontratados"?allocsSubOn(id,iso(d)):allocsOn(id,iso(d))).length>0);
-  let subjects=(isSub ? (data.subcontratados||[])
-                      : data.pessoas)
-    .filter(x=>(x.ativo!==false && (isSub || x.aparece_semana!==false))
-      || temEncaixeSemana(isSub?"subcontratados":"pessoas",x.id))
+  const tipoQuadro=isSub?"subcontratado":"equipe";
+  let subjects=[
+      ...data.pessoas.map(x=>({...x,_tabela:"pessoas"})),
+      ...(data.subcontratados||[]).map(x=>({...x,_tabela:"subcontratados"}))
+    ]
+    .filter(x=>(x.ativo!==false && tipoContato(x,x._tabela)===tipoQuadro)
+      || temEncaixeSemana(x._tabela,x.id))
     .sort(ordemManual);
-  const allocsOf=(id,dayIso)=>isSub?allocsSubOn(id,dayIso):allocsOn(id,dayIso);
+  const allocsOf=(subj,dayIso)=>subj._tabela==="subcontratados"?allocsSubOn(subj.id,dayIso):allocsOn(subj.id,dayIso);
+  const blocksOf=(subj,dayIso)=>subj._tabela==="subcontratados"?blocksSubOn(subj.id,dayIso):blocksOn(subj.id,dayIso);
   if(boardSortDay && days.some(d=>iso(d)===boardSortDay)){
     const chave=subj=>{
-      const list=allocsOf(subj.id,boardSortDay);
+      const list=allocsOf(subj,boardSortDay);
       return list.length ? (obra(list[0].obra_id)?.nome||"") : null;
     };
     subjects=subjects.slice().sort((a,b)=>{
@@ -1039,16 +1045,18 @@ function renderBoard(){
       ${gb.map(b=>`<span class="day-block">🚫 ${esc(b.motivo||"Bloqueado")}<br><small>por ${esc(b.criado_por_email||"equipe")}</small></span>`).join("")}</th>`;
   }).join("");
   const rows=subjects.map(subj=>{
-    const freeCount=days.filter(d=>allocsOf(subj.id,iso(d)).length===0 &&
-      !(isSub?blocksSubOn(subj.id,iso(d)):blocksOn(subj.id,iso(d))).length).length;
+    const freeCount=days.filter(d=>allocsOf(subj,iso(d)).length===0 &&
+      !blocksOf(subj,iso(d)).length).length;
     const cells=days.map(d=>{
-      const dayIso=iso(d), list=allocsOf(subj.id,dayIso);
-      const blocks=isSub?blocksSubOn(subj.id,dayIso):blocksOn(subj.id,dayIso);
+      const dayIso=iso(d), list=allocsOf(subj,dayIso);
+      const blocks=blocksOf(subj,dayIso);
       const blockHtml=blocks.map(b=>`<div class="blocked" title="Clique para editar o bloqueio" onclick="openBlockForm('${b.id}')">
           <b>🚫 ${esc(b.motivo||"Dia bloqueado")}</b>
           <span>${(b.pessoa_id||b.subcontratado_id)?"Bloqueio de "+esc(subj.nome):"Bloqueio para todos"}</span>
           <span>por ${esc(b.criado_por_email||"equipe")}</span></div>`).join("");
-      const presetBase=isSub?`{subcontratado_id:'${subj.id}'}`:"null";
+      const presetBase=subj._tabela==="subcontratados"
+        ? `{subcontratado_id:'${subj.id}',como_sub:${isSub}}`
+        : `{pessoa_id:'${subj.id}',como_sub:${isSub}}`;
       if(!list.length && !blocks.length){
         if(subj.data_inicio && dayIso<subj.data_inicio){
           return `<td class="cell ${dayIso===todayIso?"today":""}">
@@ -1056,14 +1064,14 @@ function renderBoard(){
             <span>${esc(subj.nome)} começa em ${fmt(subj.data_inicio)}</span></div></td>`;
         }
         return `<td class="cell ${dayIso===todayIso?"today":""}">
-          <button class="empty-cell" onclick="openAllocForm(null,${isSub?"null":"'"+subj.id+"'"},'${dayIso}',null,${presetBase})">Livre<small>clique para encaixar</small></button></td>`;
+          <button class="empty-cell" onclick="openAllocForm(null,${subj._tabela==="pessoas"?"'"+subj.id+"'":"null"},'${dayIso}',null,${presetBase})">Livre<small>clique para encaixar</small></button></td>`;
       }
       const periodos=list.map(periodoDe);
       const falta=periodos.includes("dia_todo") ? null
         : periodos.includes("manha") && !periodos.includes("tarde") ? "tarde"
         : periodos.includes("tarde") && !periodos.includes("manha") ? "manha" : null;
       const addBtn=falta && !blocks.length
-        ? `<button class="add-part" type="button" onclick="openAllocForm(null,${isSub?"null":"'"+subj.id+"'"},'${dayIso}',null,{${isSub?`subcontratado_id:'${subj.id}',`:""}periodo:'${falta}'})">+ ${falta==="tarde"?"Tarde":"Manhã"}</button>` : "";
+        ? `<button class="add-part" type="button" onclick="openAllocForm(null,${subj._tabela==="pessoas"?"'"+subj.id+"'":"null"},'${dayIso}',null,{${subj._tabela==="subcontratados"?`subcontratado_id:'${subj.id}'`:`pessoa_id:'${subj.id}'`},como_sub:${isSub},periodo:'${falta}'})">+ ${falta==="tarde"?"Tarde":"Manhã"}</button>` : "";
       return `<td class="cell ${dayIso===todayIso?"today":""}">${blockHtml}${list.map(a=>{
         const o=obra(a.obra_id); if(!o) return "";
         return `<div class="alloc ${hasConflict(list,a)?"conflict":""}" style="background:${esc(o.cor||COLORS[0])}"
@@ -1073,12 +1081,12 @@ function renderBoard(){
           <span>${fmt(a.data_inicio)} → ${fmt(a.data_fim)}</span></div>`;
       }).join("")}${addBtn}</td>`;
     }).join("");
-    const tabela=isSub?"subcontratados":"pessoas";
+    const tabela=subj._tabela;
     return `<tr>
       <td class="person"><div class="person-name">${esc(subj.nome)}<span class="order-btns">
         <button type="button" title="Subir na ordem" onclick="moverOrdem('${tabela}','${subj.id}',-1)">↑</button>
         <button type="button" title="Descer na ordem" onclick="moverOrdem('${tabela}','${subj.id}',1)">↓</button></span></div>
-        <div class="person-meta">${esc(isSub?(subj.telefone||"Subcontratado"):(subj.funcao||"Equipe"))}${!isSub&&subj.telefone?" · "+esc(subj.telefone):""}</div>
+        <div class="person-meta">${esc(isSub?(subj.telefone||"Subcontratado"):(subj.funcao||"Equipe"))}${subj._tabela==="pessoas"&&subj.telefone?" · "+esc(subj.telefone):""}</div>
         <span class="free-days ${freeCount?"":"none"}">${freeCount?freeCount+" dia(s) livre(s)":"semana cheia"}</span>
 </td>
       ${cells}</tr>`;
@@ -1288,14 +1296,41 @@ function openJuntarObras(){
     }catch(err){ alert("Erro ao juntar: "+(err.message||err)); }
   };
 }
-function tipoContatoPessoa(p){ return p.aparece_semana===false ? "registro" : "equipe"; }
+/* Tipo de contato: equipe (Semana quadro pessoas), subcontratado
+   (Semana quadro subcontratados), cliente e fornecedor (só Contatos).
+   Sem a coluna tipo_contato (SQL tipo-contato-2026-12-29.sql), vale o
+   comportamento antigo: pessoa que aparecia na Semana = equipe, quem
+   era "só registro" = cliente até o Anderson classificar no card;
+   subcontratado cadastrado = subcontratado. */
+const TIPOS_CONTATO={equipe:"👷 Equipe",subcontratado:"🤝 Subcontratado",cliente:"🧑‍💼 Cliente",fornecedor:"🏭 Fornecedor"};
+function tipoContato(rec,tabela){
+  if(rec&&TIPOS_CONTATO[rec.tipo_contato]) return rec.tipo_contato;
+  if(tabela==="subcontratados") return "subcontratado";
+  return rec&&rec.aparece_semana===false ? "cliente" : "equipe";
+}
+function tipoContatoPessoa(p){ return tipoContato(p,"pessoas"); }
+function campoTipoContato(rec,tabela){
+  const atual=tipoContato(rec,tabela);
+  return `<div class="field"><label for="f_tipo_contato">Tipo de contato</label>
+    <select id="f_tipo_contato" name="tipo_contato">
+      ${Object.entries(TIPOS_CONTATO).map(([v,r])=>`<option value="${v}" ${v===atual?"selected":""}>${r}</option>`).join("")}
+    </select><span class="hint">Equipe aparece na Semana (quadro pessoas); subcontratado, no quadro de subcontratados; cliente e fornecedor ficam só em Contatos.</span></div>`;
+}
+function aplicarTipoContato(rec,v,tabela){
+  const tipo=TIPOS_CONTATO[v.tipo_contato]?v.tipo_contato:tipoContato(rec,tabela);
+  if(tabela==="pessoas") rec.aparece_semana=tipo==="equipe";
+  if(colunaExiste(tabela,"tipo_contato")&&!migrationPendingTipoContato){ rec.tipo_contato=tipo; return ""; }
+  return tipo;
+}
 function cartaoPessoa(p){
   const days=visibleDays();
-  const registro=p.aparece_semana===false;
+  const tipo=tipoContatoPessoa(p);
+  const registro=tipo==="cliente"||tipo==="fornecedor";
+  const icone={equipe:"👷",subcontratado:"🤝",cliente:"🧑‍💼",fornecedor:"🏭"}[tipo];
   const free=days.filter(d=>allocsOn(p.id,iso(d)).length===0 && !isBlocked(p.id,iso(d))).length;
   return `<article class="card ${p.ativo===false?"desativado":""}">
-    <div class="card-head"><h3>${registro?"📌":"👷"} ${esc(p.nome)}</h3>${ativoSelect("pessoas",p)}</div>
-    <p><span class="chip">${registro?"📌 Só registro — não aparece na Semana":"👷 Equipe"}</span></p>
+    <div class="card-head"><h3>${icone} ${esc(p.nome)}</h3>${ativoSelect("pessoas",p)}</div>
+    <p><span class="chip">${TIPOS_CONTATO[tipo]}${registro?" — só em Contatos, fora da Semana":""}</span></p>
     ${p.funcao?`<p>${esc(p.funcao)}</p>`:""}
     <p>📱 ${esc(p.telefone||"Telefone não informado")}</p>
     ${p.email?`<p>✉️ ${esc(p.email)}</p>`:""}
@@ -1316,8 +1351,8 @@ function cartaoSub(x){
   const t=subTotais(x.id);
   const obrasDele=data.obras.filter(o=>o.subcontratado_id===x.id && !isOverhead(o));
   return `<article class="card ${x.ativo===false?"desativado":""}">
-    <div class="card-head"><h3>🤝 ${esc(x.nome)}</h3>${ativoSelect("subcontratados",x)}</div>
-    <p><span class="chip">🤝 Subcontratado</span></p>
+    <div class="card-head"><h3>${{equipe:"👷",subcontratado:"🤝",cliente:"🧑‍💼",fornecedor:"🏭"}[tipoContato(x,"subcontratados")]} ${esc(x.nome)}</h3>${ativoSelect("subcontratados",x)}</div>
+    <p><span class="chip">${TIPOS_CONTATO[tipoContato(x,"subcontratados")]}</span></p>
     <p>📱 ${esc(x.telefone||"Telefone não informado")}</p>
     ${x.email?`<p>✉️ ${esc(x.email)}</p>`:""}
     ${x.documento?`<p>🪪 ${esc(x.documento)}</p>`:""}
@@ -1417,12 +1452,19 @@ function statusCadastro(rec,tipo){
   if(rec.dados_suficientes)
     return {grupo:1,rotulo:"Cadastro concluído",detalhe:"Dados que temos já são suficientes",faltas:[]};
   const faltas=[];
+  const tipoC=tipoContato(rec,tipo);
   if(String(rec.nome||"").trim().split(/\s+/).length<2) faltas.push("nome completo");
   if(!String(rec.endereco||"").trim()) faltas.push("endereço");
   if(!String(rec.telefone||"").trim()) faltas.push("telefone");
   if(!String(rec.email||"").trim()) faltas.push("e-mail");
+  if(tipoC==="cliente"||tipoC==="fornecedor"){
+    // Cliente/fornecedor: só dados de contato, sem W-4/I-9/W-9/seguro.
+    return faltas.length
+      ? {grupo:0,rotulo:"Cadastro em andamento",detalhe:"Falta: "+faltas.join(", "),faltas}
+      : {grupo:1,rotulo:"Cadastro concluído",detalhe:"Dados de contato completos",faltas:[]};
+  }
   if(!String(rec.documento||"").trim()) faltas.push("documento americano");
-  if(tipo==="pessoas"){
+  if(tipoC==="equipe"){
     if(!rec.formulario_w4) faltas.push("formulário W-4");
     if(!rec.formulario_i9) faltas.push("formulário I-9");
   }else{
@@ -1435,8 +1477,8 @@ function statusCadastro(rec,tipo){
 }
 function openVerificacaoCadastro(){
   const itens=[
-    ...(verificacaoFiltroTipo==="subcontratados"?[]:(data.pessoas||[]).map(r=>({r,tipo:"pessoas",rotulo:"Pessoa"}))),
-    ...(verificacaoFiltroTipo==="pessoas"?[]:(data.subcontratados||[]).map(r=>({r,tipo:"subcontratados",rotulo:"Subcontratado"})))
+    ...(verificacaoFiltroTipo==="subcontratados"?[]:(data.pessoas||[]).map(r=>({r,tipo:"pessoas",rotulo:TIPOS_CONTATO[tipoContatoPessoa(r)]}))),
+    ...(verificacaoFiltroTipo==="pessoas"?[]:(data.subcontratados||[]).map(r=>({r,tipo:"subcontratados",rotulo:TIPOS_CONTATO[tipoContato(r,"subcontratados")]})))
   ].map(x=>({...x,st:statusCadastro(x.r,x.tipo)}))
    .sort((a,b)=>a.st.grupo-b.st.grupo||String(a.r.nome).localeCompare(String(b.r.nome),"pt-BR"));
   openModal(`<h2>✅ Verificação de cadastro</h2>
@@ -1465,7 +1507,9 @@ function camposVerificacao(rec,tipo){
     ${ajuda?`<span class="hint">${ajuda}</span>`:""}</div>`;
   return `
     ${field("Endereço","endereco",rec.endereco||"","text",'placeholder="rua, número, cidade, estado, CEP" autocomplete="off"')}
-    ${tipo==="pessoas"
+    ${(tipoContato(rec,tipo)==="cliente"||tipoContato(rec,tipo)==="fornecedor")
+      ? ""
+      : tipoContato(rec,tipo)==="equipe"
       ? chk("formulario_w4","Formulário W-4 entregue","Empregado/helper: imposto retido na folha.")
         +chk("formulario_i9","Formulário I-9 conferido","Autorização para trabalhar nos EUA, com documento de identidade.")
       : chk("formulario_w9","Formulário W-9 entregue","Dados fiscais do subcontratado (para o 1099-NEC).")
@@ -1492,14 +1536,15 @@ function renderContatos(){
   const tipo=$("#filtroTipoContato").value;
   const pessoas=data.pessoas
     .filter(p=>(!tipo || tipoContatoPessoa(p)===tipo)
-      && (!q || [p.nome,p.funcao,p.telefone].join(" ").toLowerCase().includes(q)))
+      && (!q || [p.nome,p.funcao,p.telefone,p.email].join(" ").toLowerCase().includes(q)))
     .sort((a,b)=>((a.ativo===false)-(b.ativo===false)) || ordemManual(a,b));
-  const subs=(tipo && tipo!=="subcontratado") ? [] : (data.subcontratados||[])
-    .filter(x=>!q || [x.nome,x.telefone,x.documento,x.descricao].join(" ").toLowerCase().includes(q))
+  const subs=(data.subcontratados||[])
+    .filter(x=>(!tipo || tipoContato(x,"subcontratados")===tipo)
+      && (!q || [x.nome,x.telefone,x.documento,x.descricao,x.email].join(" ").toLowerCase().includes(q)))
     .sort((a,b)=>((a.ativo===false)-(b.ativo===false)) || ordemManual(a,b));
   const cartoes=[...pessoas.map(cartaoPessoa),...subs.map(cartaoSub)];
   el.innerHTML=cartoes.length?`<div class="grid">${cartoes.join("")}</div>`
-    :`<div class="empty"><h3>Nenhum contato aqui</h3><p>Cadastre equipe, subcontratados e quem é só registro para os lembretes.</p>
+    :`<div class="empty"><h3>Nenhum contato aqui</h3><p>Cadastre equipe, subcontratados, clientes e fornecedores.</p>
       <button class="btn primary" onclick="openNovoContato()">+ Novo contato</button></div>`;
 }
 
@@ -1654,6 +1699,11 @@ async function juntarDuplicada(tabela,ficaId,saiId){
     if(sai.no_grupo_whatsapp&&"no_grupo_whatsapp" in fica) mesclado.no_grupo_whatsapp=true;
     if(fica.aparece_semana===false&&sai.aparece_semana!==false&&"aparece_semana" in fica)
       mesclado.aparece_semana=true;
+    const forcaTipo={equipe:3,subcontratado:3,fornecedor:2,cliente:1};
+    if("tipo_contato" in fica && forcaTipo[tipoContato(sai,tabela)]>forcaTipo[tipoContato(fica,tabela)]){
+      mesclado.tipo_contato=tipoContato(sai,tabela);
+      if(tabela==="pessoas") mesclado.aparece_semana=mesclado.tipo_contato==="equipe";
+    }
     if(fica.ativo===false&&sai.ativo!==false) mesclado.ativo=true;
     // E-mail do ponto e unico: se os dois tem o mesmo, limpa o de
     // quem sai antes, senao o banco recusa gravar quem fica.
@@ -1671,9 +1721,10 @@ async function juntarDuplicada(tabela,ficaId,saiId){
 function openNovoContato(){
   openModal(`<h2>Novo contato</h2><p class="sub">Quem é essa pessoa?</p>
   <div class="form">
-    <button class="btn primary" type="button" onclick="openPessoaForm(null,'equipe')">👷 Equipe — aparece na Semana</button>
-    <button class="btn primary" type="button" onclick="openSubForm()">🤝 Subcontratado</button>
-    <button class="btn primary" type="button" onclick="openPessoaForm(null,'registro')">📌 Só registro — nome e telefone p/ lembretes</button>
+    <button class="btn primary" type="button" onclick="openPessoaForm(null,'equipe')">👷 Equipe — Semana, quadro pessoas</button>
+    <button class="btn primary" type="button" onclick="openSubForm()">🤝 Subcontratado — Semana, quadro subcontratados</button>
+    <button class="btn primary" type="button" onclick="openPessoaForm(null,'cliente')">🧑‍💼 Cliente — só em Contatos</button>
+    <button class="btn primary" type="button" onclick="openPessoaForm(null,'fornecedor')">🏭 Fornecedor — só em Contatos</button>
     <button class="btn" type="button" onclick="closeModal()">Cancelar</button>
   </div>`);
 }
@@ -1740,8 +1791,8 @@ function openLembreteForm(id=null){
   if(id && !l){ alert("Lembrete não encontrado. Recarregue a página."); return; }
   const contatoSel=l.pessoa_id?("p:"+l.pessoa_id):l.subcontratado_id?("s:"+l.subcontratado_id):"";
   const opcoesContato=[
-    ...data.pessoas.map(p=>({v:"p:"+p.id,t:p.nome+(p.aparece_semana===false?" (só registro)":" (equipe)")})),
-    ...(data.subcontratados||[]).map(x=>({v:"s:"+x.id,t:x.nome+" (subcontratado)"}))
+    ...data.pessoas.map(p=>({v:"p:"+p.id,t:p.nome+" ("+TIPOS_CONTATO[tipoContatoPessoa(p)].replace(/^\S+ /,"").toLowerCase()+")"})),
+    ...(data.subcontratados||[]).map(x=>({v:"s:"+x.id,t:x.nome+" ("+TIPOS_CONTATO[tipoContato(x,"subcontratados")].replace(/^\S+ /,"").toLowerCase()+")"}))
   ].sort((a,b)=>a.t.localeCompare(b.t));
   openModal(`<h2>${id?"Editar lembrete":"Novo lembrete"}</h2>
   <p class="sub">O que fazer, em que dia lembrar, obra e pessoa. O telefone da pessoa aparece no lembrete.</p>
@@ -2403,6 +2454,8 @@ async function loadFromSupabase(){
     todos("transferencias_contas","data",false), todos("fechadores","nome"),
     todos("lembretes","data_lembrar"), todos("carros","nome")
   ]);
+  const sondaTipo=await supabaseClient.from("pessoas").select("tipo_contato").limit(1);
+  migrationPendingTipoContato=!!sondaTipo.error;
   const err=p.error||o.error||a.error;
   if(err) throw err;
   migrationPendingBloqueios=!!b.error;
@@ -2436,6 +2489,7 @@ async function loadFromSupabase(){
   if(ct.error||bx.error||tr.error) warnings.push("para <strong>Conta Cash Flow, categoria, data de início e relatórios</strong>, rode <code>supabase/atualizacao-cashflow-e-relatorios.sql</code>");
   if(lem.error) warnings.push("para usar <strong>Contatos (só registro) e Lembretes</strong>, rode <code>supabase/atualizacao-contatos-lembretes.sql</code>");
   if(car.error) warnings.push("para <strong>carros cadastrados, exclusão com restauração e verificação de cadastro</strong>, rode <code>supabase/lote5-restante-2026-12-29.sql</code>");
+  if(migrationPendingTipoContato) warnings.push("para <strong>separar contatos em equipe, subcontratado, cliente e fornecedor</strong>, rode <code>supabase/tipo-contato-2026-12-29.sql</code>");
   if(warnings.length){
     notice("⚠️ Falta ativar no banco: "+warnings.join("; ")+" no SQL Editor do Supabase e recarregue a página.","err");
   }
@@ -5190,13 +5244,13 @@ async function openMovimentacaoForm(id=null){
     <div class="field"><label for="f_mov_pessoa">Pessoa (opcional)</label>
       <select id="f_mov_pessoa" name="pessoa_id">
         <option value="">Nenhuma</option>
-        ${(data.pessoas||[]).filter(x=>x.ativo!==false||x.id===atual?.pessoa_id).sort(ordemManual).map(x=>`<option value="${x.id}" ${atual?.pessoa_id===x.id?"selected":""}>${esc(x.nome)}${x.ativo===false?" — desativada":""}</option>`).join("")}
+        ${(data.pessoas||[]).filter(x=>x.ativo!==false||x.id===atual?.pessoa_id).sort(ordemManual).map(x=>`<option value="${x.id}" ${atual?.pessoa_id===x.id?"selected":""}>${esc(x.nome)} (${TIPOS_CONTATO[tipoContatoPessoa(x)].replace(/^\S+ /,"").toLowerCase()})${x.ativo===false?" — desativada":""}</option>`).join("")}
       </select>
       <span class="hint">Para saber a quem esse lançamento se refere (ex.: diária, tip, reembolso).</span></div>
     <div class="field"><label for="f_mov_sub">Subcontratado (opcional)</label>
       <select id="f_mov_sub" name="subcontratado_id">
         <option value="">Nenhum</option>
-        ${(data.subcontratados||[]).filter(x=>x.ativo!==false||x.id===atual?.subcontratado_id).sort(ordemManual).map(x=>`<option value="${x.id}" ${atual?.subcontratado_id===x.id?"selected":""}>${esc(x.nome)}${x.ativo===false?" — desativado":""}</option>`).join("")}
+        ${(data.subcontratados||[]).filter(x=>x.ativo!==false||x.id===atual?.subcontratado_id).sort(ordemManual).map(x=>`<option value="${x.id}" ${atual?.subcontratado_id===x.id?"selected":""}>${esc(x.nome)} (${TIPOS_CONTATO[tipoContato(x,"subcontratados")].replace(/^\S+ /,"").toLowerCase()})${x.ativo===false?" — desativado":""}</option>`).join("")}
       </select>
       <span class="hint">Numa saída, baixa do que falta pagar a ele nesta obra.</span></div>
     <div class="field full"><label>Comprovante — foto ou PDF (opcional)</label>
@@ -5554,18 +5608,16 @@ function campoCategoria(valor){
 }
 function openPessoaForm(id=null,tipoNovo=null){
   const p=id?pessoa(id):{nome:"",funcao:"",telefone:"",observacoes:"",ativo:true,
-    aparece_semana:tipoNovo!=="registro"};
-  openModal(`<h2>${id?"Editar contato":(p.aparece_semana===false?"Novo contato — só registro":"Novo contato — equipe")}</h2><p class="sub">${p.aparece_semana===false?"Só nome e telefone para os lembretes; não aparece na Semana da equipe.":"Quem vai trabalhar nas obras."}</p>
+    tipo_contato:TIPOS_CONTATO[tipoNovo]?tipoNovo:"equipe",
+    aparece_semana:tipoNovo==="equipe"||!tipoNovo};
+  const tipoP=tipoContato(p,"pessoas");
+  openModal(`<h2>${id?"Editar contato":"Novo contato — "+TIPOS_CONTATO[tipoP]}</h2><p class="sub">${tipoP==="equipe"?"Quem vai trabalhar nas obras; aparece na Semana, quadro pessoas.":tipoP==="subcontratado"?"Aparece na Semana, quadro subcontratados.":"Fica só em Contatos, fora da Semana; pode entrar em lançamento a receber/pagar."}</p>
   <form id="pessoaForm"><div class="form">
     ${field("Nome *","nome",p.nome,"text","required")}
     ${field("Função","funcao",p.funcao,"text",'placeholder="Pedreiro, ajudante, pintor…"')}
     ${field("Data de início","data_inicio",p.data_inicio||"","date")}
     ${campoTelefone(p.telefone)}
-    <div class="field"><label for="f_aparece_semana">Aparece na Semana da equipe</label>
-      <select id="f_aparece_semana" name="aparece_semana">
-        <option value="sim" ${p.aparece_semana!==false?"selected":""}>Sim — é da equipe</option>
-        <option value="nao" ${p.aparece_semana===false?"selected":""}>Não — só registro p/ lembretes</option>
-      </select></div>
+    ${campoTipoContato(p,"pessoas")}
     ${field("E-mail","email",p.email||"","email",'placeholder="e-mail da pessoa"')}
     ${field("E-mail do Registro de Ponto","email_ponto",p.email_ponto||"","email",'placeholder="e-mail Google que usa no ponto"')}
     ${field("Documento (EIN, SSN, licença…)","documento",p.documento||"","text",'placeholder="fica só neste card, fora de relatórios e planilhas"')}
@@ -5587,8 +5639,7 @@ function openPessoaForm(id=null,tipoNovo=null){
       if(!migrationPendingPacote && p.ordem!=null) recPessoa.ordem=p.ordem;
       if(!(supabaseClient && currentUser && migrationPendingWhats))
         recPessoa.no_grupo_whatsapp=!!v.no_grupo_whatsapp;
-      if(!(supabaseClient && currentUser && migrationPendingLembretes))
-        recPessoa.aparece_semana=v.aparece_semana!=="nao";
+      const tipoSemSql=aplicarTipoContato(recPessoa,v,"pessoas");
       if(!(supabaseClient && currentUser && migrationPendingCash)){
         recPessoa.data_inicio=v.data_inicio||null;
         recPessoa.email_ponto=v.email_ponto.trim().toLowerCase()||null;
@@ -5613,7 +5664,11 @@ function openPessoaForm(id=null,tipoNovo=null){
         ||paresDuplicados([x,{id:"novo",nome:recPessoa.nome}]).length);
       if(dupNome&&!confirm(`Já existe um contato com nome igual ou parecido ("${recPessoa.nome}"). Cadastrar mesmo assim?`)) return;
       await persist("pessoas",recPessoa);
-      closeModal(); notice("Contato salvo.","ok"); render();
+      closeModal();
+      notice(tipoSemSql
+        ? `Contato salvo. ⚠️ Para guardar a classificação <strong>${TIPOS_CONTATO[tipoSemSql]}</strong> de vez, rode o SQL <code>supabase/tipo-contato-2026-12-29.sql</code> no Supabase do Controle Innova Administrativo.`
+        : "Contato salvo.",tipoSemSql?"err":"ok");
+      render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
   };
 }
@@ -5630,6 +5685,7 @@ function openSubForm(id=null){
   <p class="sub">Empresa ou pessoa contratada para fazer o trabalho. O valor a pagar você informa ao adicioná-lo a uma obra; total, pago e restante somam sozinhos.</p>
   <form id="subForm"><div class="form">
     ${field("Nome *","nome",x.nome,"text","required")}
+    ${campoTipoContato(x,"subcontratados")}
     ${campoCategoria(x.categoria)}
     ${field("Data de início","data_inicio",x.data_inicio||"","date")}
     ${campoTelefone(x.telefone)}
@@ -5659,8 +5715,13 @@ function openSubForm(id=null){
         return;
       }
       if(!aplicarCamposVerificacao(rec,v,"subcontratados")) return;
+      const tipoSemSqlSub=aplicarTipoContato(rec,v,"subcontratados");
       await persist("subcontratados",rec);
-      closeModal(); notice("Subcontratado salvo.","ok"); render();
+      closeModal();
+      notice(tipoSemSqlSub
+        ? `Contato salvo. ⚠️ Para guardar a classificação <strong>${TIPOS_CONTATO[tipoSemSqlSub]}</strong> de vez, rode o SQL <code>supabase/tipo-contato-2026-12-29.sql</code> no Supabase do Controle Innova Administrativo.`
+        : "Subcontratado salvo.",tipoSemSqlSub?"err":"ok");
+      render();
     }catch(err){ alert("Erro ao salvar: "+(err.message||err)); }
   };
 }
@@ -5769,13 +5830,22 @@ function openObraForm(id=null,hooks=null){
 
 function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null){
   const a=id?data.alocacoes.find(x=>x.id===id):null;
-  const isSub=!!(a?.subcontratado_id || preset?.subcontratado_id);
+  const isSub=!!(preset?.como_sub || a?.subcontratado_id
+    || (a?.pessoa_id && tipoContatoPessoa(pessoa(a.pessoa_id)||{})==="subcontratado"));
   if(isSub && supabaseClient && currentUser && migrationPendingPacote){
     alert("Para alocar subcontratados, rode primeiro supabase/atualizacao-periodos-e-subcontratados.sql no SQL Editor do Supabase.");
     return;
   }
-  if(!isSub && !data.pessoas.length){ alert("Cadastre uma pessoa primeiro."); openPessoaForm(); return; }
-  if(isSub && !(data.subcontratados||[]).length){ alert("Cadastre um subcontratado primeiro."); openSubForm(); return; }
+  const tipoQuadroAlloc=isSub?"subcontratado":"equipe";
+  const contatosQuadro=[
+    ...data.pessoas.filter(x=>tipoContatoPessoa(x)===tipoQuadroAlloc).map(x=>({...x,_tabela:"pessoas"})),
+    ...(data.subcontratados||[]).filter(x=>tipoContato(x,"subcontratados")===tipoQuadroAlloc).map(x=>({...x,_tabela:"subcontratados"}))
+  ];
+  if(!contatosQuadro.length && !a){
+    alert(isSub?"Nenhum contato classificado como subcontratado ainda.":"Nenhum contato classificado como equipe ainda.");
+    if(isSub) openSubForm(); else openPessoaForm();
+    return;
+  }
   // Overhead/Administrativo aparece no encaixe de funcionário (não no de
   // subcontratado), sempre por último. Obra concluída não aparece;
   // planejada/pausada aparecem, mas só recebem alocação em andamento.
@@ -5791,9 +5861,16 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
   }
   const start=preset?.data_inicio||a?.data_inicio||dayIso||iso(new Date());
   const end=preset?.data_fim||a?.data_fim||dayIso||start;
-  const subjects=isSub?(data.subcontratados||[]).filter(x=>x.ativo!==false||x.id===a?.subcontratado_id).sort(ordemManual)
-                     :data.pessoas.filter(p=>p.ativo!==false||p.id===a?.pessoa_id).sort(ordemManual);
-  const selSubject=preset?.subcontratado_id||preset?.pessoa_id||a?.subcontratado_id||a?.pessoa_id||pessoaId||subjects[0].id;
+  const subjects=contatosQuadro
+    .filter(x=>x.ativo!==false||x.id===a?.subcontratado_id||x.id===a?.pessoa_id)
+    .sort(ordemManual);
+  if(a && !subjects.some(x=>x.id===(a.subcontratado_id||a.pessoa_id))){
+    const dono=a.subcontratado_id?subcontratado(a.subcontratado_id):pessoa(a.pessoa_id);
+    if(dono) subjects.unshift({...dono,_tabela:a.subcontratado_id?"subcontratados":"pessoas"});
+  }
+  const chaveSubject=x=>(x._tabela==="subcontratados"?"s:":"p:")+x.id;
+  const selId=preset?.subcontratado_id||preset?.pessoa_id||a?.subcontratado_id||a?.pessoa_id||pessoaId;
+  const selSubject=(subjects.find(x=>x.id===selId)||subjects[0]) ? chaveSubject(subjects.find(x=>x.id===selId)||subjects[0]) : "";
   const wantedObra=preset?.obra_id||obraId||a?.obra_id;
   const selObra=obrasAlocaveis.some(o=>o.id===wantedObra)?wantedObra:obrasAlocaveis[0].id;
   const selPeriodo=preset?.periodo||(a?periodoDe(a):"dia_todo");
@@ -5803,7 +5880,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
   <p class="sub">Escolha quem vai, para qual obra, em quais dias e em que período: <strong>manhã</strong>, <strong>tarde</strong> ou <strong>dia todo</strong>. Manhã numa obra e tarde noutra <strong>não</strong> gera conflito. Manhã + tarde na <strong>mesma</strong> obra vira um registro só de dia todo.</p>
   <form id="allocForm"><div class="form">
     <div class="field"><label for="f_subject_id">${isSub?"Subcontratado":"Pessoa"} *</label><select id="f_subject_id" name="subject_id" required>
-      ${subjects.map(p=>`<option value="${p.id}" ${p.id===selSubject?"selected":""}>${esc(p.nome)}${!isSub&&p.funcao?" — "+esc(p.funcao):""}</option>`).join("")}
+      ${subjects.map(p=>`<option value="${chaveSubject(p)}" ${chaveSubject(p)===selSubject?"selected":""}>${esc(p.nome)}${p.funcao?" — "+esc(p.funcao):""}</option>`).join("")}
     </select></div>
     <div class="field"><label for="f_obra_id">Obra *</label><select id="f_obra_id" name="obra_id" required>
       ${obrasAlocaveis.map(o=>`<option value="${o.id}" ${o.id===selObra?"selected":""}>${esc(nomeObra(o))}${isOverhead(o)?"":` (${fmt(o.data_inicio)} → ${fmt(o.data_fim)})`}${!isOverhead(o)&&o.status!=="andamento"?" — "+(STATUS[o.status]||o.status):""}</option>`).join("")}
@@ -5855,21 +5932,27 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
   $("#periodoDiaTodo").onclick=()=>setPeriodo("dia_todo");
   paintPeriodo();
   const form=$("#allocForm");
-  const subjectName=sid=>isSub?(subcontratado(sid)?.nome||""):(pessoa(sid)?.nome||"");
-  const clashOf=v=>data.alocacoes.filter(x=>x.id!==id &&
-    (isSub?x.subcontratado_id===v.subject_id:x.pessoa_id===v.subject_id) &&
+  const parseSubject=v=>({tabela:String(v.subject_id||"").startsWith("s:")?"subcontratados":"pessoas",
+    id:String(v.subject_id||"").slice(2)});
+  const subjectRec=v=>{ const q=parseSubject(v);
+    return q.tabela==="subcontratados"?subcontratado(q.id):pessoa(q.id); };
+  const subjectName=v=>subjectRec(v)?.nome||"";
+  const ehDoSubject=(x,v)=>{ const q=parseSubject(v);
+    return q.tabela==="subcontratados"?x.subcontratado_id===q.id:x.pessoa_id===q.id; };
+  const clashOf=v=>data.alocacoes.filter(x=>x.id!==id && ehDoSubject(x,v) &&
     overlaps(x.data_inicio,x.data_fim,v.data_inicio,v.data_fim) &&
     periodosSobrepoem(periodoDe(x),periodo));
   const complementarOf=v=>periodo==="dia_todo" ? null : data.alocacoes.find(x=>x.id!==id &&
-    (isSub?x.subcontratado_id===v.subject_id:x.pessoa_id===v.subject_id) &&
+    ehDoSubject(x,v) &&
     x.obra_id===v.obra_id && periodoDe(x)!==periodo && periodoDe(x)!=="dia_todo" &&
     overlaps(x.data_inicio,x.data_fim,v.data_inicio,v.data_fim));
   const check=()=>{
     const v=formData(form);
     const clash=clashOf(v);
+    const qSubj=parseSubject(v);
     const blocked=data.bloqueios.filter(b=>
       ((!b.pessoa_id && !b.subcontratado_id) ||
-       (isSub?b.subcontratado_id===v.subject_id:b.pessoa_id===v.subject_id)) &&
+       (qSubj.tabela==="subcontratados"?b.subcontratado_id===qSubj.id:b.pessoa_id===qSubj.id)) &&
       overlaps(b.data_inicio,b.data_fim,v.data_inicio,v.data_fim));
     const obraSel=obra(v.obra_id);
     const naoAndamento=obraSel && obraSel.status!=="andamento" && v.obra_id!==a?.obra_id;
@@ -5894,13 +5977,13 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
   };
   form.oninput=check; check();
   $("#allocBlockBtn").onclick=()=>{
-    const v=formData(form);
-    openBlockForm(null,isSub?null:v.subject_id,v.data_inicio,isSub?v.subject_id:null);
+    const v=formData(form); const q=parseSubject(v);
+    openBlockForm(null,q.tabela==="pessoas"?q.id:null,v.data_inicio,q.tabela==="subcontratados"?q.id:null);
   };
   let enviarWhatsAoSalvar=false, janelaWhats=null;
   $("#allocWhatsBtn").onclick=()=>{
     const v=formData(form);
-    const rec=isSub?subcontratado(v.subject_id):pessoa(v.subject_id);
+    const rec=subjectRec(v);
     if(rec && !telefoneValido(rec.telefone)){
       alert(`O telefone de ${rec.nome} ainda não está no formato internacional. Edite o cadastro (aba ${isSub?"Subcontratados":"Pessoas"}), escolha o código do país e confira o número. A alocação não foi salva ainda.`);
       return;
@@ -5912,7 +5995,8 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
   const aposSalvarWhats=async v=>{
     if(!enviarWhatsAoSalvar) return;
     enviarWhatsAoSalvar=false;
-    await enviarWhatsAgenda(isSub?"subcontratados":"pessoas",v.subject_id,v.data_inicio,janelaWhats);
+    const q=parseSubject(v);
+    await enviarWhatsAgenda(q.tabela,q.id,v.data_inicio,janelaWhats);
     janelaWhats=null;
   };
   form.onsubmit=async e=>{
@@ -5928,7 +6012,7 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     }
     const clash=clashOf(v);
     if(clash.length){
-      barrar(`Não é possível salvar: ${subjectName(v.subject_id)||"quem você escolheu"} já está alocado(a) em `+
+      barrar(`Não é possível salvar: ${subjectName(v)||"quem você escolheu"} já está alocado(a) em `+
         clash.map(x=>`${obra(x.obra_id)?.nome||"outra obra"} (${periodoLabel(x)}, ${fmt(x.data_inicio)} → ${fmt(x.data_fim)})`).join(", ")+
         `. O mesmo período duas vezes não pode — nem em outra obra, nem na mesma. Manhã numa obra e tarde noutra pode.`+
         (clash.some(x=>x.data_inicio<x.data_fim) && v.data_inicio===v.data_fim
@@ -5937,8 +6021,9 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     }
     const rec={id:id||uid(),obra_id:v.obra_id,data_inicio:v.data_inicio,data_fim:v.data_fim,
       observacoes:v.observacoes.trim(),periodo};
-    if(isSub){ rec.subcontratado_id=v.subject_id; rec.pessoa_id=null; }
-    else { rec.pessoa_id=v.subject_id; if(!migrationPendingPacote) rec.subcontratado_id=null; }
+    const qSave=parseSubject(v);
+    if(qSave.tabela==="subcontratados"){ rec.subcontratado_id=qSave.id; rec.pessoa_id=null; }
+    else { rec.pessoa_id=qSave.id; if(!migrationPendingPacote) rec.subcontratado_id=null; }
     if(migrationPendingPacote) delete rec.periodo;
     if(!migrationPendingBloqueios) Object.assign(rec,periodoHoras(periodo));
     if(!migrationPendingFinanceiro) rec.hora_extra=Number(a?.hora_extra||0);
@@ -5995,7 +6080,9 @@ function createObraFromAlloc(){
   const snapshot={data_inicio:v.data_inicio,data_fim:v.data_fim,observacoes:v.observacoes,
     periodo:$("#periodoManha")?.classList.contains("active-entrada")?"manha"
       :$("#periodoTarde")?.classList.contains("active-saida")?"tarde":"dia_todo",
-    ...(ctx.isSub?{subcontratado_id:v.subject_id}:{pessoa_id:v.subject_id})};
+    ...(String(v.subject_id||"").startsWith("s:")
+      ? {subcontratado_id:String(v.subject_id).slice(2),como_sub:ctx.isSub}
+      : {pessoa_id:String(v.subject_id||"").slice(2),como_sub:ctx.isSub})};
   openObraForm(null,{
     onSaved:saved=>openAllocForm(ctx.id||null,null,ctx.clickedDay||null,saved.id,{...snapshot,obra_id:saved.id}),
     onCancel:()=>openAllocForm(ctx.id||null,null,ctx.clickedDay||null,v.obra_id,{...snapshot,obra_id:v.obra_id})
