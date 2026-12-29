@@ -4053,11 +4053,11 @@ async function registrarBaixa(lancamentoId,contaId,valor,dataBaixa){
         throw error; // recusa do banco (ex.: acima do valor): nao tenta de novo
       }
     }
+    const atual=(data.lancamentos||[]).find(x=>x.id===lancamentoId)||l;
     if(!viaBanco){
       await persist("baixas",{id:baixaId,lancamento_id:lancamentoId,conta_id:contaId,
         valor:v,data_baixa:dataBaixa||iso(new Date()),
         criado_por_email:currentUser?.email||null});
-      const atual=(data.lancamentos||[]).find(x=>x.id===lancamentoId)||l;
       await persist("lancamentos",{...atual,
         valor_baixado:Math.min(Number(atual.valor||0),Number(atual.valor_baixado||0)+v)});
     }
