@@ -1285,7 +1285,8 @@ function cartaoPessoa(p){
     <p><span class="chip">${registro?"📌 Só registro — não aparece na Semana":"👷 Equipe"}</span></p>
     ${p.funcao?`<p>${esc(p.funcao)}</p>`:""}
     <p>📱 ${esc(p.telefone||"Telefone não informado")}</p>
-    ${p.email_ponto?`<p>✉️ ${esc(p.email_ponto)}</p>`:""}
+    ${p.email?`<p>✉️ ${esc(p.email)}</p>`:""}
+    ${p.email_ponto&&p.email_ponto!==p.email?`<p>🕐 ${esc(p.email_ponto)}</p>`:""}
     ${p.documento?`<p>🪪 ${esc(p.documento)}</p>`:""}
     ${p.no_grupo_whatsapp?'<p><span class="chip">📲 Participante do grupo</span></p>':""}
     ${p.observacoes?`<p>${esc(p.observacoes)}</p>`:""}
@@ -1469,14 +1470,30 @@ async function juntarDuplicada(tabela,ficaId,saiId){
     if(tabela==="subcontratados")
       for(const o of (data.obras||[]).filter(x=>x.subcontratado_id===saiId))
         await persist("obras",{...o,subcontratado_id:ficaId});
+    // Unir os dados: campo vazio de quem fica recebe o de quem sai
+    // (telefone, e-mails, documento...). So campos que existem no
+    // cadastro entram — campo de outra tabela derrubava a fusao
+    // inteira e o card duplicado continuava na tela.
     const mesclado={...fica};
-    for(const campo of ["telefone","email_ponto","email","documento","descricao","funcao","data_inicio"])
-      if(!mesclado[campo]&&sai[campo]) mesclado[campo]=sai[campo];
-    if(sai.precisa_ponto) mesclado.precisa_ponto=true;
-    if(sai.no_grupo_whatsapp) mesclado.no_grupo_whatsapp=true;
+    const campos=tabela==="pessoas"
+      ? ["telefone","email","email_ponto","documento","funcao","data_inicio","observacoes"]
+      : ["telefone","email","documento","descricao","categoria","data_inicio"];
+    for(const campo of campos)
+      if(!mesclado[campo]&&sai[campo]&&(campo in fica||campo in sai)) mesclado[campo]=sai[campo];
+    if(sai.precisa_ponto&&"precisa_ponto" in fica) mesclado.precisa_ponto=true;
+    if(sai.no_grupo_whatsapp&&"no_grupo_whatsapp" in fica) mesclado.no_grupo_whatsapp=true;
+    if(fica.aparece_semana===false&&sai.aparece_semana!==false&&"aparece_semana" in fica)
+      mesclado.aparece_semana=true;
     if(fica.ativo===false&&sai.ativo!==false) mesclado.ativo=true;
+    // E-mail do ponto e unico: se os dois tem o mesmo, limpa o de
+    // quem sai antes, senao o banco recusa gravar quem fica.
+    if(tabela==="pessoas"&&sai.email_ponto&&mesclado.email_ponto
+        &&String(sai.email_ponto).toLowerCase()===String(mesclado.email_ponto).toLowerCase())
+      await persist(tabela,{...sai,email_ponto:null});
     await persist(tabela,mesclado);
     await removeRecord(tabela,saiId);
+    if((data[tabela]||[]).some(x=>x.id===saiId))
+      throw new Error("os dados foram unidos, mas o cadastro duplicado nao saiu — recarregue a pagina e tente juntar de novo");
     notice(`✔ "${sai.nome}" juntado em "${fica.nome}".`,"ok");
     render(); openJuntarDuplicadas();
   }catch(err){ alert("Erro ao juntar: "+(err.message||err)); }
@@ -1887,18 +1904,22 @@ async function sincronizarLancamentos(){
     let dia=inicio<INICIO_LANCAMENTOS_AUTOMATICOS?INICIO_LANCAMENTOS_AUTOMATICOS:inicio, guarda=0;
     while(dia<=fim && guarda++<366){
       const allocs=tabela==="subcontratados"?allocsSubOn(id,dia):allocsOn(id,dia);
-      const bloqueado=(tabela==="subcontratados"?blocksSubOn(id,dia):blocksOn(id,dia))
-        .some(b=>b.pessoa_id||b.subcontratado_id);
+      // Dia bloqueado (global ou individual) nao gera lancamento
+      // automatico para ninguem (decisao do Anderson, lote 3).
+      const bloqueado=(tabela==="subcontratados"?blocksSubOn(id,dia):blocksOn(id,dia)).length>0;
       if(!bloqueado){
         for(const a of allocs){
           const obraAloc=obra(a.obra_id);
           const jaExiste=(data.lancamentos||[]).some(l=>l.alocacao_id===a.id && l.data===dia);
           if(obraAloc && obraAloc.status!=="andamento" && !jaExiste) continue;
           const valorDia=a.valor_dia!=null?Number(a.valor_dia):valorPadraoDia(tabela,rec);
-          if(!(valorDia>0)) continue;
-          const valor=periodoDe(a)==="dia_todo"?valorDia:valorDia/2;
+          const extraValor=Number(a.hora_extra_valor||0);
+          if(!(valorDia>0) && !(extraValor>0)) continue;
+          const fator=periodoDe(a)==="dia_todo"?1:0.5;
+          const valor=Math.round((valorDia*fator+extraValor*fator)*100)/100;
           desejados.set(a.obra_id+"|"+dia+"|"+periodoDe(a),{
             obra_id:a.obra_id,data:dia,valor,alocacao_id:a.id,periodo:periodoDe(a),
+            extra:Math.round(extraValor*fator*100)/100,
             categoria:a.categoria||null});
         }
       }
@@ -1922,7 +1943,7 @@ async function sincronizarLancamentos(){
         pessoa_id:tabela==="pessoas"?id:null,
         subcontratado_id:tabela==="subcontratados"?id:null,
         alocacao_id:des.alocacao_id,
-        descricao:`${tabela==="subcontratados"?"Subcontratado":"Mão de obra"} — ${rec?rec.nome:""} — ${fmt(des.data)} (${PERIODOS[des.periodo]})`,
+        descricao:`${tabela==="subcontratados"?"Subcontratado":"Mão de obra"} — ${rec?rec.nome:""} — ${fmt(des.data)} (${PERIODOS[des.periodo]})${des.extra>0?" + hora extra "+money(des.extra):""}`,
         valor_extra:false
       };
       if(ex){
@@ -2076,6 +2097,8 @@ async function persist(table, record, opts={}){
 async function removeRecord(table,id){
   const removidaAloc=table==="alocacoes"
     ? data.alocacoes.find(r=>r.id===id) : null;
+  const removidoBloqueio=table==="bloqueios"
+    ? (data.bloqueios||[]).find(r=>r.id===id) : null;
   // Excluir uma obra apaga também os arquivos dos lançamentos dela.
   const arquivosObra=table==="obras"
     ? (data.lancamentos||[]).filter(l=>l.obra_id===id && l.arquivo_path).map(l=>l.arquivo_path)
@@ -2102,6 +2125,10 @@ async function removeRecord(table,id){
   if(!supabaseClient || !currentUser) saveLocal();
   else await loadHistorico();
   if(removidaAloc){ agendarVerificacaoWhats([removidaAloc]); agendarSyncLancamentos([removidaAloc]); }
+  if(removidoBloqueio) agendarSyncLancamentos(data.alocacoes.filter(a=>
+    (removidoBloqueio.pessoa_id?a.pessoa_id===removidoBloqueio.pessoa_id:
+     removidoBloqueio.subcontratado_id?a.subcontratado_id===removidoBloqueio.subcontratado_id:true) &&
+    overlaps(a.data_inicio,a.data_fim,removidoBloqueio.data_inicio,removidoBloqueio.data_fim)));
 }
 async function deleteRecord(table,id,label){
   if(supabaseClient && !currentUser){ alert("Faça login primeiro para alterar os dados do Supabase."); return; }
@@ -5028,6 +5055,7 @@ function openPessoaForm(id=null,tipoNovo=null){
         <option value="sim" ${p.aparece_semana!==false?"selected":""}>Sim — é da equipe</option>
         <option value="nao" ${p.aparece_semana===false?"selected":""}>Não — só registro p/ lembretes</option>
       </select></div>
+    ${field("E-mail","email",p.email||"","email",'placeholder="e-mail da pessoa"')}
     ${field("E-mail do Registro de Ponto","email_ponto",p.email_ponto||"","email",'placeholder="e-mail Google que usa no ponto"')}
     ${field("Documento (EIN, SSN, licença…)","documento",p.documento||"","text",'placeholder="fica só neste card, fora de relatórios e planilhas"')}
     <div class="field"><label class="check"><input type="checkbox" name="precisa_ponto" ${p.precisa_ponto?"checked":""}> Precisa bater ponto</label>
@@ -5053,6 +5081,11 @@ function openPessoaForm(id=null,tipoNovo=null){
         recPessoa.data_inicio=v.data_inicio||null;
         recPessoa.email_ponto=v.email_ponto.trim().toLowerCase()||null;
         recPessoa.precisa_ponto=!!v.precisa_ponto;
+      }
+      if(colunaExiste("pessoas","email")) recPessoa.email=(v.email||"").trim().toLowerCase();
+      else if((v.email||"").trim()){
+        alert("Para salvar o e-mail no card, rode primeiro o SQL supabase/lote3-confirmacoes-2026-12-29.sql no Supabase do Controle de Obra.");
+        return;
       }
       if(colunaExiste("pessoas","documento")) recPessoa.documento=(v.documento||"").trim();
       else if((v.documento||"").trim()){
@@ -5273,6 +5306,10 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
         value="${a?.valor_dia!=null?a.valor_dia:(isSub?"":320)}"
         placeholder="${isSub?"informe o valor do dia":"320 (Runner 250)"}">
       <span class="hint">${isSub?"Sem valor padrão: informe o valor do dia do subcontratado.":"Padrão US$ 320/dia (Runner US$ 250)."} Meio dia lança metade; vira saída a pagar na Movimentação, vencendo na terça da semana seguinte.</span></div>
+    <div class="field"><label for="f_hora_extra_valor_encaixe">Hora extra — valor (US$)</label>
+      <input id="f_hora_extra_valor_encaixe" name="hora_extra_valor" type="number" min="0" step="0.01"
+        value="${a?.hora_extra_valor?Number(a.hora_extra_valor):""}" placeholder="0">
+      <span class="hint">Soma no valor a pagar do dia (diária 320 + extra 30 = 350). Meio dia, metade. Para um dia só, use o botão ⏱️ Hora extra.</span></div>
     <div class="field full"><label>Período *</label>
       <div class="toggle-row" style="grid-template-columns:1fr 1fr 1fr">
         <button class="toggle-btn" id="periodoManha" type="button">🌅 Manhã</button>
@@ -5390,6 +5427,11 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
     if(migrationPendingPacote) delete rec.periodo;
     if(!migrationPendingBloqueios) Object.assign(rec,periodoHoras(periodo));
     if(!migrationPendingFinanceiro) rec.hora_extra=Number(a?.hora_extra||0);
+    if(colunaExiste("alocacoes","hora_extra_valor")) rec.hora_extra_valor=Number(v.hora_extra_valor||0);
+    else if(Number(v.hora_extra_valor||0)>0){
+      barrar("Para salvar o valor da hora extra, rode primeiro o SQL supabase/lote3-confirmacoes-2026-12-29.sql no Supabase do Controle de Obra.");
+      return;
+    }
     if(!(supabaseClient && currentUser && migrationPendingCash)){
       rec.valor_dia=v.valor_dia===""?null:Number(v.valor_dia);
       rec.categoria=v.categoria||null;
@@ -5400,7 +5442,8 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
         // Manhã + tarde na mesma obra e mesmo período de dias: um registro só.
         const merged={...allocClean(comp),periodo:"dia_todo",
           observacoes:v.observacoes.trim()||comp.observacoes||"",
-          hora_extra:Math.max(Number(comp.hora_extra||0),Number(a?.hora_extra||0))};
+          hora_extra:Math.max(Number(comp.hora_extra||0),Number(a?.hora_extra||0)),
+          hora_extra_valor:(Number(comp.hora_extra_valor||0)+Number(v.hora_extra_valor||0))/2};
         if(migrationPendingPacote) delete merged.periodo;
         if(!migrationPendingBloqueios) Object.assign(merged,periodoHoras("dia_todo"));
         await persist("alocacoes",merged);
@@ -5413,7 +5456,9 @@ function openAllocForm(id=null,pessoaId=null,dayIso=null,obraId=null,preset=null
         // Só esse dia vira dia todo; os demais dias da outra parte não mudam.
         const plan=planAllocException(comp,v.data_inicio,[{
           obra_id:v.obra_id,periodo:"dia_todo",
-          hora_extra:Number(comp.hora_extra||0),observacoes:v.observacoes.trim()||comp.observacoes||""
+          hora_extra:Number(comp.hora_extra||0),
+          hora_extra_valor:(Number(comp.hora_extra_valor||0)+Number(v.hora_extra_valor||0))/2,
+          observacoes:v.observacoes.trim()||comp.observacoes||""
         }]);
         await applyAllocPlan(plan,comp);
         if(id && id!==comp.id) await removeRecord("alocacoes",id);
@@ -5465,6 +5510,8 @@ function allocClean(a,overrides={}){
   if(!migrationPendingFinanceiro){
     rec.hora_extra="hora_extra" in overrides ? Number(overrides.hora_extra||0) : Number(a.hora_extra||0);
   }
+  if(colunaExiste("alocacoes","hora_extra_valor"))
+    rec.hora_extra_valor="hora_extra_valor" in overrides ? Number(overrides.hora_extra_valor||0) : Number(a.hora_extra_valor||0);
   if(!(supabaseClient && currentUser && migrationPendingCash)){
     rec.valor_dia="valor_dia" in overrides ? overrides.valor_dia : (a.valor_dia??null);
     rec.categoria="categoria" in overrides ? overrides.categoria : (a.categoria??null);
@@ -5473,13 +5520,14 @@ function allocClean(a,overrides={}){
 }
 function planAllocException(a,day,parts){
   const before=day>a.data_inicio
-    ? allocClean(a,{id:a.id,data_inicio:a.data_inicio,data_fim:addDaysIso(day,-1),hora_extra:0}) : null;
+    ? allocClean(a,{id:a.id,data_inicio:a.data_inicio,data_fim:addDaysIso(day,-1),hora_extra:0,hora_extra_valor:0}) : null;
   const after=day<a.data_fim
-    ? allocClean(a,{id:uid(),data_inicio:addDaysIso(day,1),data_fim:a.data_fim,hora_extra:0}) : null;
+    ? allocClean(a,{id:uid(),data_inicio:addDaysIso(day,1),data_fim:a.data_fim,hora_extra:0,hora_extra_valor:0}) : null;
   const partRecs=parts.map(part=>allocClean(a,{
     id:uid(),obra_id:part.obra_id,data_inicio:day,data_fim:day,
     periodo:part.periodo||periodoDe(part),
-    hora_extra:Number(part.hora_extra||0),observacoes:part.observacoes
+    hora_extra:Number(part.hora_extra||0),
+    hora_extra_valor:Number(part.hora_extra_valor||0),observacoes:part.observacoes
   }));
   // A primeira escrita encolhe a alocação original para um trecho que não
   // sobrepõe as partes novas, para a trava do banco não recusar a divisão.
@@ -5566,6 +5614,7 @@ function openAllocExceptionForm(id,dayIso=null,preset=null){
     }
     const parts=rawParts.map((part,i)=>({...part,
       hora_extra:i===0?Number(a.hora_extra||0):0,
+      hora_extra_valor:i===0?Number(a.hora_extra_valor||0):0,
       observacoes:(v.obs_excecao||"").trim()}));
     const plan=planAllocException(a,dia,parts);
     const kept=[];
@@ -5638,29 +5687,39 @@ function openHoraExtraForm(id,dayIso=null){
   dia <strong>${fmt(day)}</strong> (${esc(timeLabel(a))}).
   Escolha a hora extra e salve — vale <strong>só para esse dia</strong>, os demais dias não mudam.</p>
   <form id="horaExtraForm"><div class="form">
-    <div class="field full"><label for="f_hora_extra_valor">Hora extra do dia ${fmt(day)}</label>
-      <select id="f_hora_extra_valor" name="hora_extra">${horaExtraOptions(a.hora_extra||0)}</select></div>
+    <div class="field"><label for="f_hora_extra_horas">Horas extras do dia ${fmt(day)}</label>
+      <select id="f_hora_extra_horas" name="hora_extra">${horaExtraOptions(a.hora_extra||0)}</select></div>
+    <div class="field"><label for="f_hora_extra_valor">Valor da hora extra (US$)</label>
+      <input id="f_hora_extra_valor" name="hora_extra_valor" type="number" min="0" step="0.01"
+        value="${a.hora_extra_valor?Number(a.hora_extra_valor):""}" placeholder="0">
+      <span class="hint">Entra no valor a pagar do dia: diária + este valor (meio dia, metade).</span></div>
   </div>
   <div class="modal-actions">
     <button class="btn" type="button" onclick="openAllocForm('${a.id}',null,'${day}')">Voltar</button>
     <button class="btn primary" type="submit">Salvar hora extra</button></div></form>`);
   $("#horaExtraForm").onsubmit=async e=>{
     e.preventDefault();
-    const valor=Number(formData(e.target).hora_extra||0);
+    const fd=formData(e.target);
+    const valor=Number(fd.hora_extra||0);
+    const valorExtra=Number(fd.hora_extra_valor||0);
+    if(valorExtra>0 && !colunaExiste("alocacoes","hora_extra_valor")){
+      alert("Para salvar o valor da hora extra, rode primeiro o SQL supabase/lote3-confirmacoes-2026-12-29.sql no Supabase do Controle de Obra.");
+      return;
+    }
     try{
       if(a.data_inicio===a.data_fim){
-        await persist("alocacoes",allocClean(a,{hora_extra:valor}));
+        await persist("alocacoes",allocClean(a,{hora_extra:valor,hora_extra_valor:valorExtra}));
       }else{
         // Divide a alocação: antes/depois intactos, só o dia aberto muda.
         const plan=planAllocException(a,day,[{
           obra_id:a.obra_id,periodo:periodoDe(a),
-          hora_extra:valor,observacoes:a.observacoes||""
+          hora_extra:valor,hora_extra_valor:valorExtra,observacoes:a.observacoes||""
         }]);
         await applyAllocPlan(plan,a);
       }
       closeModal(); render();
-      notice(valor
-        ? `⏱️ ${esc(horaExtraLabel(valor))} salva para <strong>${esc(p?.nome||"")}</strong> só no dia ${fmt(day)}. Os demais dias não mudaram.`
+      notice(valor||valorExtra
+        ? `⏱️ Hora extra salva para <strong>${esc(p?.nome||"")}</strong> só no dia ${fmt(day)}${valorExtra?" — "+money(valorExtra)+" somando no valor a pagar":""}. Os demais dias não mudaram.`
         : `Hora extra removida do dia ${fmt(day)} para <strong>${esc(p?.nome||"")}</strong>.`,"ok");
     }catch(err){
       console.error(err);
