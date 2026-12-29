@@ -3516,7 +3516,8 @@ function saldoConta(conta){
 function valorAberto(l){ return Math.max(0,Number(l.valor||0)-Number(l.valor_baixado||0)); }
 function situacaoLancamento(l){
   const v=Number(l.valor||0), bx=Number(l.valor_baixado||0);
-  if(v<=0.004) return l.alocacao_id?"valor zerado — aguardando valor do encaixe":"valor zerado";
+  if(v<=0.004) return l.alocacao_id?"valor zerado — aguardando valor do encaixe"
+    :ehAutoReceitaObra(l)?"valor zerado — aguardando valor da obra":"valor zerado";
   if(bx>=v-0.004) return "baixado";
   if(bx>0.004) return "parcial — em aberto "+money(valorAberto(l));
   return "em aberto "+money(valorAberto(l));
@@ -3586,6 +3587,14 @@ function ehReceitaObra(l){
   return l.tipo==="entrada"&&!ehTransferencia(l)&&!l.valor_extra
     &&semAcento(l.categoria).trim()==="receita do trabalho";
 }
+// Lancamento zerado so existe em dois casos (Anderson 2026-12-29):
+// (1) automatico do valor da obra ainda zerado; (2) automatico do
+// encaixe ainda sem valor. Manual zerado e proibido.
+function ehAutoReceitaObra(l){
+  return !!l && l.tipo==="entrada" &&
+    (l.descricao===DESCRICAO_RECEITA_OBRA || l.id===idReceitaObra(l.obra_id));
+}
+function ehAutoEncaixe(l){ return !!l && !!l.alocacao_id; }
 // Valor da obra (cadastro) e a verdade: toda obra fora do Overhead com
 // valor>0 tem entrada de Receita do Trabalho somando exatamente o valor
 // (automatico deterministico e/ou receita importada equivalente, sem
@@ -3641,14 +3650,29 @@ async function sincronizarReceitaObra(o){
     return rec;
   };
   if(valor<=0){
-    if(!automatico) return {acao:"ok",detalhe:aviso};
+    // Obra com valor zerado: o lancamento automatico NASCE zerado e
+    // visivel (Por obra/Movimentacao) ate o valor ser inserido na aba
+    // Obras ou no proprio lancamento (Anderson 2026-12-29). Fora do
+    // Cash Flow em aberto enquanto zerado (nada a baixar).
+    if(somaImportadas+somaExtras>0.004 && !automatico)
+      return {acao:"aviso",detalhe:"valor da obra zerado, mas há receita lançada de "+money(somaImportadas+somaExtras)};
+    if(!automatico){
+      await persist("lancamentos",montarAuto({},0,0),{upsert:true});
+      return {acao:"criada",detalhe:"valor zerado — aguardando valor da obra"+(aviso?"; "+aviso:"")};
+    }
     const baixadoAuto=baixasDe(automatico.id);
-    if(baixadoAuto<=0.004){ await removeRecord("lancamentos",automatico.id);
-      return {acao:"removida",detalhe:"valor da obra zerado"}; }
-    // Nao apaga historico: mantem so o que ja foi recebido e avisa.
-    if(Math.abs(Number(automatico.valor||0)-baixadoAuto)>0.004)
-      await persist("lancamentos",montarAuto(automatico,baixadoAuto,baixadoAuto),{upsert:true});
-    return {acao:"aviso",detalhe:"valor da obra zerado, mas já houve recebimento de "+money(baixadoAuto)};
+    if(baixadoAuto>0.004){
+      // Nao apaga historico: mantem so o que ja foi recebido e avisa.
+      if(Math.abs(Number(automatico.valor||0)-baixadoAuto)>0.004)
+        await persist("lancamentos",montarAuto(automatico,baixadoAuto,baixadoAuto),{upsert:true});
+      return {acao:"aviso",detalhe:"valor da obra zerado, mas já houve recebimento de "+money(baixadoAuto)};
+    }
+    if(Math.abs(Number(automatico.valor||0))>0.004||automatico.data!==dataInicio
+       ||(!semColunasCash&&(automatico.competencia!==competencia||automatico.data_vencimento!==dataInicio))){
+      await persist("lancamentos",montarAuto(automatico,0,0),{upsert:true});
+      return {acao:"atualizada",detalhe:"valor zerado — aguardando valor da obra"};
+    }
+    return {acao:aviso?"aviso":"ok",detalhe:aviso};
   }
   // Receita importada acima do valor da obra: o valor do cadastro manda.
   // Reduz a maior receita importada ate fechar o valor (nunca abaixo do
@@ -3702,10 +3726,10 @@ async function sincronizarReceitasObras(manual=false){
   sincronizandoReceitas=(async()=>{
     const resumo={criadas:[],atualizadas:[],removidas:[],avisos:[],erros:[],conferidas:0};
     if(!canEdit()){
-      const faltando=(data.obras||[]).filter(o=>!isOverhead(o)&&Number(o.valor||0)>0
+      const faltando=(data.obras||[]).filter(o=>!isOverhead(o)
         &&!(data.lancamentos||[]).some(l=>l.obra_id===o.id&&ehReceitaObra(l)));
       if(faltando.length) resumo.erros.push("seu acesso é somente leitura (leitor): "+
-        faltando.length+" obra(s) com valor sem lançamento de entrada não puderam ser corrigidas");
+        faltando.length+" obra(s) sem lançamento de entrada (inclusive zerado) não puderam ser corrigidas");
       return resumo;
     }
     for(const o of [...(data.obras||[])]){
@@ -3743,11 +3767,11 @@ async function conferirReceitasObras(){
     "Obras conferidas: "+r.conferidas,
     "Entradas criadas: "+r.criadas.length+(r.criadas.length?"\n• "+r.criadas.join("\n• "):""),
     "Atualizadas: "+r.atualizadas.length+(r.atualizadas.length?"\n• "+r.atualizadas.join("\n• "):""),
-    "Removidas (valor zerado): "+r.removidas.length+(r.removidas.length?"\n• "+r.removidas.join("\n• "):""),
+    "Removidas: "+r.removidas.length+(r.removidas.length?"\n• "+r.removidas.join("\n• "):""),
     "Avisos: "+r.avisos.length+(r.avisos.length?"\n• "+r.avisos.join("\n• "):""),
     "Erros: "+r.erros.length+(r.erros.length?"\n• "+r.erros.join("\n• "):"")];
   openModal(`<h2>🧾 Conferir receitas das obras</h2>
-  <p class="sub">Cada obra com valor tem lançamento de entrada somando exatamente o valor do cadastro, com a parte já recebida baixada.</p>
+  <p class="sub">Cada obra tem lançamento de entrada somando exatamente o valor do cadastro (zerado enquanto o valor não for inserido), com a parte já recebida baixada.</p>
   <pre style="white-space:pre-wrap;font:inherit">${esc(linhas.join("\n\n"))}</pre>
   <div class="modal-actions"><button class="btn primary" type="button" onclick="closeModal()">Fechar</button></div>`);
   render();
@@ -4597,7 +4621,7 @@ function dadosRelatorioSemanal(){
   const venceNaSemana=l=>{const v=l.data_vencimento||l.data;return v>=inicio&&v<=fim;};
   const encaixeDaSemana=l=>!!l.alocacao_id&&l.data>=inicio&&l.data<=fim;
   const lancs=(data.lancamentos||[])
-    .filter(l=>!ehTransferencia(l)&&(valorAberto(l)>0.004||(l.alocacao_id&&Number(l.valor||0)<=0.004)))
+    .filter(l=>!ehTransferencia(l)&&(valorAberto(l)>0.004||(Number(l.valor||0)<=0.004&&(l.alocacao_id||ehAutoReceitaObra(l)))))
     .filter(l=>typeof passaFiltroRel!=="function"||passaFiltroRel(l,{ignorarPeriodo:true}))
     .filter(l=>venceNaSemana(l)||encaixeDaSemana(l))
     .sort(ordemVencimentoAsc);
@@ -5854,8 +5878,13 @@ async function openMovimentacaoForm(id=null){
     const obraLanc=obra(v.obra_id);
     if(!categoria){ alert("Escolha ou cadastre uma categoria."); return; }
     const valorDigitado=Number(String(v.valor||"").replace(",","."));
-    if(!(valorDigitado>0)){
-      alert("Lançamento precisa de valor maior que zero. (Só o lançamento automático do valor da obra pode nascer zerado, até colocarem o valor na obra.)");
+    const editandoAuto=ehAutoReceitaObra(atual)||ehAutoEncaixe(atual);
+    if(!(valorDigitado>0) && !editandoAuto){
+      alert("Lançamento precisa de valor maior que zero. Zerado só nos dois casos automáticos: valor da obra ainda não inserido e encaixe ainda sem valor.");
+      $("#f_mov_valor")?.focus(); return;
+    }
+    if(editandoAuto && valorDigitado<Number(atual.valor_baixado||0)-0.004){
+      alert("Ocorrência: já foram baixados "+money(atual.valor_baixado)+" deste lançamento. O valor não pode ficar abaixo do baixado — estorne a baixa primeiro ou lance um valor maior.");
       $("#f_mov_valor")?.focus(); return;
     }
     if(v.ja_baixar && !v.baixa_conta_id){
@@ -5877,7 +5906,7 @@ async function openMovimentacaoForm(id=null){
       // Entrada em obra que já tem valor: pergunta se é valor extra.
       let ehExtra=!!atual?.valor_extra && atual?.obra_id===v.obra_id && tipo==="entrada";
       if(tipo==="entrada" && valorLanc>0 && obraAlvo && !isOverhead(obraAlvo)
-         && Number(obraAlvo.valor||0)>0 && !ehExtra){
+         && Number(obraAlvo.valor||0)>0 && !ehExtra && !ehAutoReceitaObra(atual)){
         ehExtra=confirm(`Esta entrada de ${money(valorLanc)} é um VALOR EXTRA da obra "${obraAlvo.nome}"?\n\nOK = sim, o valor da obra na janela Obras aumenta esse valor.\nCancelar = não, é recebimento do valor já combinado (baixa do que falta receber).`);
       }
       if(tipo!=="entrada") ehExtra=false;
@@ -5888,7 +5917,9 @@ async function openMovimentacaoForm(id=null){
       if(!(supabaseClient && currentUser && migrationPendingCash)){
         rec.data_vencimento=v.data_vencimento||rec.data;
         rec.competencia=v.competencia||rec.data.slice(0,7);
-        if(atual?.alocacao_id) rec.manual=true; // editado na mão: sincronização não sobrescreve
+        // Automatico (obra/encaixe) editado pelo valor continua
+        // automatico e sincroniza a fonte; nao vira manual.
+        rec.manual=editandoAuto?false:!!atual?.manual;
       }
       if(!migrationPendingPacote){
         rec.subcontratado_id=v.subcontratado_id||null;
@@ -5925,6 +5956,15 @@ async function openMovimentacaoForm(id=null){
          v.recorrencia,Math.min(60,Number(v.recorrencia_qtd))].join("|")):null;
       if(recorrenciaAtiva){ rec.id=idDeterministico("recorrencia:"+grupoRecorrencia+":0");
         rec.recorrencia_id=grupoRecorrencia; }
+      if(editandoAuto){
+        // Identidade do automatico nao muda pela edicao do valor.
+        rec.obra_id=atual.obra_id; rec.tipo=atual.tipo;
+        rec.categoria=atual.categoria; rec.descricao=atual.descricao;
+        rec.alocacao_id=atual.alocacao_id||null;
+        rec.pessoa_id=atual.pessoa_id||null;
+        rec.subcontratado_id=atual.subcontratado_id||null;
+        rec.valor_extra=false;
+      }
       try{
         await persist("lancamentos",rec,recorrenciaAtiva?{upsert:true}:{});
         if(v.ja_baixar && v.baixa_conta_id && valorLanc>0){
@@ -5947,6 +5987,38 @@ async function openMovimentacaoForm(id=null){
           await persist("obras",{...alvo,valor:Math.max(0,Number(alvo.valor||0)+delta),
             valor_extra:Math.max(0,Number(alvo.valor_extra||0)+delta)});
         }
+      }
+      // Sincronia nos dois sentidos (Anderson 2026-12-29): valor
+      // inserido no lancamento automatico aparece na fonte.
+      if(ehAutoReceitaObra(atual)){
+        const alvo=obra(atual.obra_id);
+        if(alvo){
+          const delta=Math.round((valorLanc-Number(atual.valor||0))*100)/100;
+          if(Math.abs(delta)>0.004){
+            let extraConfirmado=false;
+            if(Number(alvo.valor||0)>0.004){
+              extraConfirmado=confirm("O valor da obra \""+alvo.nome+"\" vai mudar de "+money(alvo.valor)+" para "+money(Number(alvo.valor||0)+delta)+".\n\nOK = é VALOR EXTRA (a diferenca entra como extra da obra).\nCancelar = é só CORRECAO do valor da obra.");
+            }
+            await persist("obras",{...alvo,
+              valor:Math.max(0,Math.round((Number(alvo.valor||0)+delta)*100)/100),
+              valor_extra:Math.max(0,Number(alvo.valor_extra||0)+(extraConfirmado?delta:0))});
+          }
+          const alvoAtual=obra(atual.obra_id);
+          if(alvoAtual) await sincronizarReceitaObra(alvoAtual).catch(()=>{});
+        }
+      }
+      if(ehAutoEncaixe(atual)){
+        const aloc=(data.alocacoes||[]).find(a=>a.id===atual.alocacao_id);
+        if(!aloc) throw new Error("Encaixe deste lançamento não foi encontrado; valor não sincronizado.");
+        const fator=periodoDe(aloc)==="dia_todo"?1:0.5;
+        const extraValor=Math.max(0,Number(aloc.hora_extra_valor||0));
+        // Lancamento = (valor do dia inteiro + hora extra) x fator.
+        // Meio dia: lancamento 160 -> encaixe 320. Hora extra nao muda.
+        const novoValorDia=Math.round((valorLanc/fator-extraValor)*100)/100;
+        if(novoValorDia<-0.004)
+          throw new Error("Valor menor que a hora extra do encaixe ("+money(extraValor*fator)+" neste lançamento). Ajuste a hora extra no encaixe.");
+        if(Math.abs(novoValorDia-Number(aloc.valor_dia||0))>0.004)
+          await persist("alocacoes",{...aloc,valor_dia:Math.max(0,novoValorDia)});
       }
       // Arquivo antigo sai do banco quando é trocado ou removido.
       if(atual?.arquivo_path && atual.arquivo_path!==rec.arquivo_path && supabaseClient && currentUser){
@@ -6226,7 +6298,7 @@ function openObraForm(id=null,hooks=null){
     <div class="field"><label for="f_valor">Valor da obra (US$)</label>
       <input id="f_valor" name="valor" type="number" min="0" step="0.01" inputmode="decimal"
         value="${Number(o.valor)>0?Number(o.valor):""}" placeholder="0.00">
-      <span class="hint">Ao salvar com valor, nasce o lançamento de entrada (Receita do Trabalho) na competência do mês de início da obra. Material comprado antes entra na competência do mês da compra.</span></div>
+      <span class="hint">O lançamento de entrada (Receita do Trabalho) nasce junto, zerado enquanto o valor não for inserido — aqui ou no próprio lançamento; um aparece no outro. Competência do mês de início da obra; material comprado antes entra na competência do mês da compra.</span></div>
     <div class="field"><label for="f_fechador_id">Quem fechou a obra</label>
       <select id="f_fechador_id" name="fechador_id">
         <option value="">Ninguém informado</option>
@@ -6292,6 +6364,13 @@ function openObraForm(id=null,hooks=null){
       if(!migrationPendingPacote){
         recObra.valor=Number(String(v.valor||"0").replace(",","."))||0;
         recObra.valor_extra=Number(o.valor_extra||0);
+        // Depois da primeira insercao, mudar o valor pergunta extra
+        // ou correcao (Anderson 2026-12-29), igual no lancamento.
+        const valorAntigo=Number(o.valor||0);
+        if(id && valorAntigo>0.004 && Math.abs(recObra.valor-valorAntigo)>0.004){
+          const ehExtraObra=confirm("O valor da obra \""+(v.nome||o.nome)+"\" vai mudar de "+money(valorAntigo)+" para "+money(recObra.valor)+".\n\nOK = é VALOR EXTRA (a diferenca entra como extra da obra).\nCancelar = é só CORRECAO do valor da obra.");
+          if(ehExtraObra) recObra.valor_extra=Math.max(0,recObra.valor_extra+(recObra.valor-valorAntigo));
+        }
         recObra.subcontratado_id=v.tem_sub==="sim"?(v.subcontratado_id||null):null;
         recObra.valor_subcontratado=v.tem_sub==="sim"
           ? (Number(String(v.valor_subcontratado||"0").replace(",","."))||0) : 0;
