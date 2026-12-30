@@ -4383,6 +4383,15 @@ function alternarCarro(c){ carrosAbertos.has(c)?carrosAbertos.delete(c):carrosAb
 let filtroAberto={tipo:"mes",inicio:"",fim:"",pessoas:new Set(),categorias:new Set(),tipos:new Set()};
 let obrasAbertasRel=new Set();
 let obrasFiltroRel=new Set();
+let obrasFiltroModo="incluir"; // incluir: só as marcadas | excluir: todas menos as marcadas
+function obraPassaFiltroRel(id){
+  if(!obrasFiltroRel.size) return true;
+  return obrasFiltroModo==="excluir"?!obrasFiltroRel.has(id):obrasFiltroRel.has(id);
+}
+function alternarModoObrasRel(modo){
+  obrasFiltroModo=modo==="excluir"?"excluir":"incluir";
+  renderRelatorios(); melhorarFiltrosBuscaveis();
+}
 function adicionarObraFiltroRel(id){
   if(id) obrasFiltroRel.add(id);
   renderRelatorios(); melhorarFiltrosBuscaveis();
@@ -4392,7 +4401,7 @@ function removerObraFiltroRel(id){
   renderRelatorios(); melhorarFiltrosBuscaveis();
 }
 function limparFiltroObrasRel(){
-  obrasFiltroRel.clear();
+  obrasFiltroRel.clear(); obrasFiltroModo="incluir";
   renderRelatorios(); melhorarFiltrosBuscaveis();
 }
 // Exporta (CSV Excel) os lancamentos do periodo das obras selecionadas
@@ -4871,7 +4880,7 @@ function passaFiltroRel(l,opts={}){
       if(fim&&comp>fim) return false;
     }
   }
-  if(obrasFiltroRel.size&&!obrasFiltroRel.has(l.obra_id)) return false;
+  if(!obraPassaFiltroRel(l.obra_id)) return false;
   if(relFiltro.pessoas.size){
     const chavePessoa=l.pessoa_id?"pessoa:"+l.pessoa_id
       :l.subcontratado_id?"sub:"+l.subcontratado_id:"sem-pessoa";
@@ -4902,7 +4911,7 @@ function relFiltroRemover(campo,valor){
   renderRelatorios(); melhorarFiltrosBuscaveis();
 }
 function limparFiltrosRel(){
-  obrasFiltroRel.clear();
+  obrasFiltroRel.clear(); obrasFiltroModo="incluir";
   relFiltro={pessoas:new Set(),carros:new Set(),categorias:new Set(),
     tipo:"",situacao:"",busca:"",dataIni:"",dataFim:"",rotuloPeriodo:""};
   renderRelatorios(); melhorarFiltrosBuscaveis();
@@ -4973,7 +4982,7 @@ function htmlFiltrosRel(){
           .map(o=>`<option value="${esc(o.valor)}">${esc(rotuloOpcao?rotuloOpcao(o):o.valor)}</option>`).join("")}
       </select>
       ${conjunto.size?`<p style="margin:6px 0 0">${[...conjunto].map(v=>
-        `<span class="status" style="margin-right:6px">${esc(campo==="obras"?nomeObra(obra(v))
+        `<span class="status" style="margin-right:6px">${campo==="obras"&&obrasFiltroModo==="excluir"?"🚫 Excluída: ":""}${esc(campo==="obras"?nomeObra(obra(v))
           :campo==="pessoas"?(opcoes.find(o=>o.valor===v)?.rotulo||v):v)}
          <button type="button" class="linklike" title="Tirar do filtro"
            onclick="relFiltroRemover('${campo}',this.dataset.v)" data-v="${esc(v)}">✕</button></span>`).join("")}</p>`:""}
@@ -5021,9 +5030,19 @@ function htmlFiltrosRel(){
           oninput="relFiltro.busca=this.value;renderRelatorios()"></div>
     </div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:start;margin-top:10px">
-      ${multi("obras","Obras (uma ou várias)",
-        obrasOrdenadas.map(o=>({valor:o.id,obra:o})),obrasFiltroRel,
-        o=>nomeObra(o.obra)+" ("+(STATUS[o.obra.status]||o.obra.status)+")")}
+      <div style="flex:1;min-width:230px">
+        <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
+          <strong style="font-size:13px">Obras:</strong>
+          <button class="btn small${obrasFiltroModo==="incluir"?" primary":""}" type="button" onclick="alternarModoObrasRel('incluir')">Incluir</button>
+          <button class="btn small${obrasFiltroModo==="excluir"?" primary":""}" type="button" onclick="alternarModoObrasRel('excluir')">🚫 Excluir</button>
+          <span class="hint">${obrasFiltroModo==="excluir"
+            ?"mostra todas as obras, menos as marcadas abaixo (ex.: excluir o Overhead)"
+            :"mostra só as obras marcadas abaixo"}</span>
+        </div>
+        ${multi("obras",obrasFiltroModo==="excluir"?"Obras para excluir (uma ou várias)":"Obras (uma ou várias)",
+          obrasOrdenadas.map(o=>({valor:o.id,obra:o})),obrasFiltroRel,
+          o=>nomeObra(o.obra)+" ("+(STATUS[o.obra.status]||o.obra.status)+")")}
+      </div>
       ${multi("pessoas","Pessoas / subcontratados",pessoasDisp,relFiltro.pessoas,o=>o.rotulo)}
       ${multi("carros","Carros",carrosDisp.map(v=>({valor:v})),relFiltro.carros)}
       ${multi("categorias","Categorias (uma ou várias)",catsDisp.map(v=>({valor:v})),relFiltro.categorias)}
@@ -5100,7 +5119,7 @@ function htmlPdfPorObra(lancs,obrasOrdenadas){
     ?fmt(relFiltro.dataIni)+" a "+fmt(relFiltro.dataFim)
     :"competência "+compTxt(ini)+" a "+compTxt(fim);
   const filtros=[];
-  if(obrasFiltroRel.size) filtros.push(obrasFiltroRel.size+" obra(s) selecionada(s)");
+  if(obrasFiltroRel.size) filtros.push(obrasFiltroRel.size+(obrasFiltroModo==="excluir"?" obra(s) excluída(s)":" obra(s) selecionada(s)"));
   if(relFiltro.tipo) filtros.push("só "+(relFiltro.tipo==="entrada"?"entradas":"saídas"));
   if(relFiltro.situacao) filtros.push("situação: "+relFiltro.situacao);
   if(relFiltro.categorias.size) filtros.push(relFiltro.categorias.size+" categoria(s)");
@@ -5217,7 +5236,7 @@ function renderRelatorios(){
     <p style="font-size:15px"><strong>🗂️ Por obra</strong>
     <span class="hint">(só obras com lançamento nos filtros acima · clique no + para abrir tipo → categoria → lançamentos · Overhead por último)</span></p>
     <p><button class="btn" type="button" onclick="exportarPdfPorObra()">🖨️ Exportar PDF</button>
-    <button class="btn" type="button" onclick="exportarObrasSelecionadas()">⬇️ Exportar ${obrasFiltroRel.size?"obras selecionadas":"obras do filtro"} (Excel)</button>
+    <button class="btn" type="button" onclick="exportarObrasSelecionadas()">⬇️ Exportar ${obrasFiltroRel.size&&obrasFiltroModo==="incluir"?"obras selecionadas":"obras do filtro"} (Excel)</button>
     <span class="hint">${obrasVisiveis.length} obra(s) · ${lancs.length} lançamento(s)</span></p>
     ${cabecalho}
     <div class="rel-rolagem">
@@ -5466,7 +5485,7 @@ function renderRelatorios(){
     }
     const vencidos=abertos.filter(l=>String(l.data_vencimento||l.data)<iso(hoje));
     const vermelho=obrasOrdenadas.filter(o=>!isOverhead(o))
-      .filter(o=>!obrasFiltroRel.size||obrasFiltroRel.has(o.id))
+      .filter(o=>obraPassaFiltroRel(o.id))
       .map(o=>({o,fin:obraFinanceiro(o)}))
       .filter(({fin})=>fin.entradas-fin.saidas<0||fin.totalReceber-fin.saidas<0)
       .sort((a,b)=>(a.fin.entradas-a.fin.saidas)-(b.fin.entradas-b.fin.saidas));
