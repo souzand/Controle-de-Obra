@@ -5214,7 +5214,13 @@ function renderRelatorios(){
   const el=$("#relatoriosList"); if(!el) return;
   const focoBusca=focoBuscaAtual("relBusca");
   const lancs=lancsFiltradosRel();
-  const abertos=lancs.filter(l=>valorAberto(l)>0.004);
+  /* Continuidade: a receber/a pagar em aberto NUNCA zera na virada
+     do ano nem some com o filtro de periodo/competencia (aberto de
+     2026 continua aparecendo com o relatorio em 2027 ate baixar).
+     Respeita os demais filtros (obras, pessoas, categorias, tipo,
+     situacao, busca). Resultado/totais do periodo seguem o filtro. */
+  const abertos=lancsFiltradosRel({ignorarPeriodo:true})
+    .filter(l=>valorAberto(l)>0.004);
   const receita=lancs.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+Number(l.valor||0),0);
   const custos=lancs.filter(l=>l.tipo==="saida").reduce((t,l)=>t+Number(l.valor||0),0);
   const lucro=receita-custos;
@@ -5506,7 +5512,7 @@ function renderRelatorios(){
       .sort((a,b)=>(a.fin.entradas-a.fin.saidas)-(b.fin.entradas-b.fin.saidas));
     return `<div class="relatorio" style="margin:14px 16px 16px">
     <p style="font-size:15px"><strong>💵 A receber / a pagar em aberto</strong>
-    <span class="hint">(só valores em aberto nos filtros, mais vencido primeiro; ⭐ = prioridade do subcontratado)</span></p>
+    <span class="hint">(valores em aberto de qualquer período — não somem na virada do ano; mais vencido primeiro; ⭐ = prioridade do subcontratado)</span></p>
     <div class="fin-summary" style="grid-template-columns:1fr 1fr">
       <div><b class="money-in">${money(aReceber)}</b><span>Total a receber em aberto</span></div>
       <div><b class="money-out">${money(aPagar)}</b><span>Total a pagar em aberto</span></div>
@@ -5521,7 +5527,7 @@ function renderRelatorios(){
     }).join(""):'<p class="hint">Nada em aberto nesses filtros. 🎉</p>'}
     </div>
     <p style="font-size:15px;margin-top:18px"><strong>🌊 Fluxo dos próximos 30 dias</strong>
-    <span class="hint">(vencimentos em aberto por semana, dentro dos filtros)</span></p>
+    <span class="hint">(vencimentos em aberto por semana)</span></p>
     ${vencidos.length?`<p class="hint">⚠️ Já vencidos e em aberto: a receber ${money(vencidos.filter(l=>l.tipo==="entrada").reduce((t,l)=>t+valorAberto(l),0))} · a pagar ${money(vencidos.filter(l=>l.tipo==="saida").reduce((t,l)=>t+valorAberto(l),0))}</p>`:""}
     ${semanas.map(sm=>`<div style="display:flex;gap:12px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <strong style="min-width:170px">${fmt(iso(sm.ini))} → ${fmt(iso(sm.fim))}</strong>
