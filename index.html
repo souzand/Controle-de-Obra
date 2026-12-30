@@ -574,14 +574,13 @@ function prioridadeSub(l){
   if(l.tipo!=="saida"||!l.subcontratado_id||valorAberto(l)<=0.004) return null;
   const o=obra(l.obra_id); if(!o||isOverhead(o)) return null;
   const fin=obraFinanceiro(o);
-  const recebido=(data.lancamentos||[]).filter(x=>x.obra_id===o.id&&x.tipo==="entrada"&&!ehTransferencia(x))
-    .reduce((t,x)=>t+Number(x.valor_baixado||0),0);
+  const recebido=fin.recebido;
   const total=fin.totalReceber;
   if(!(total>0)) return null;
   const pct=Math.min(1,recebido/total);
   const modo=l.pagar_sub_modo||"parcial";
   const liberado=pct>=1?valorAberto(l)
-    :modo==="final"?0:Math.max(0,Math.min(valorAberto(l),Number(l.valor||0)*pct-Number(l.valor_baixado||0)));
+    :modo==="final"?0:Math.max(0,Math.min(valorAberto(l),Number(l.valor||0)*pct-baixadoDe(l)));
   return {pct,recebido,total,modo,liberado,integral:pct>=1};
 }
 async function alternarModoSub(id){
@@ -603,7 +602,7 @@ function seloPrioridadeSub(l){
   if(pr.integral) return `<small style="display:block">⭐ <strong>PRIORIDADE integral</strong> — projeto recebido por completo (${money(pr.recebido)} de ${money(pr.total)}): pagar ${money(pr.liberado)}</small>`;
   const pctTxt=(pr.pct*100).toFixed(0)+"%";
   if(pr.modo==="final")
-    return `<small style="display:block">⏳ Pagamento do subcontratado no final do recebimento (projeto recebido ${pctTxt}) — volta como prioridade quando o recebimento total for concluído. <button class="btn small" type="button" onclick="alternarModoSub('${l.id}')">Pagar parcial (${money(Math.max(0,Math.min(valorAberto(l),Number(l.valor||0)*pr.pct-Number(l.valor_baixado||0))))})</button></small>`;
+    return `<small style="display:block">⏳ Pagamento do subcontratado no final do recebimento (projeto recebido ${pctTxt}) — volta como prioridade quando o recebimento total for concluído. <button class="btn small" type="button" onclick="alternarModoSub('${l.id}')">Pagar parcial (${money(Math.max(0,Math.min(valorAberto(l),Number(l.valor||0)*pr.pct-baixadoDe(l))))})</button></small>`;
   return `<small style="display:block">⭐ Projeto recebido ${pctTxt} (${money(pr.recebido)} de ${money(pr.total)}) · <strong>prioridade parcial: pagar ${money(pr.liberado)}</strong> — <button class="btn small" type="button" onclick="alternarModoSub('${l.id}')">Pagar tudo no final</button></small>`;
 }
 function ehTransferencia(l){
@@ -616,12 +615,17 @@ function obraFinanceiro(o){
   const valorObra=Number(o.valor||0), extra=Number(o.valor_extra||0);
   const totalReceber=valorObra>0 ? valorObra : entradas;
   const valorSub=Number(o.valor_subcontratado||0);
-  const pagoSub=o.subcontratado_id
-    ? lancs.filter(l=>l.tipo==="saida" && l.subcontratado_id===o.subcontratado_id)
-        .reduce((t,l)=>t+Number(l.valor||0),0) : 0;
-  const outrasSaidas=saidas-pagoSub;
-  const recebido=lancs.filter(l=>l.tipo==="entrada")
-    .reduce((t,l)=>t+Number(l.valor_baixado||0),0);
+  const lancsSub=o.subcontratado_id
+    ? lancs.filter(l=>l.tipo==="saida" && l.subcontratado_id===o.subcontratado_id) : [];
+  const lancadoSub=lancsSub.reduce((t,l)=>t+Number(l.valor||0),0);
+  // "Pago" e o que foi BAIXADO, nao o total lancado (auditoria 30/12).
+  const pagoSub=lancsSub.reduce((t,l)=>t+baixadoDe(l),0);
+  const outrasSaidas=saidas-lancadoSub;
+  // Recebido da obra = receita do trabalho + extra baixados. Entrada
+  // de outra categoria (ex. material do cliente) nao abate o valor
+  // da obra nem libera prioridade do sub (auditoria 30/12).
+  const recebido=lancs.filter(l=>l.tipo==="entrada"&&(valorObra<=0||ehReceitaObra(l)||l.valor_extra))
+    .reduce((t,l)=>t+baixadoDe(l),0);
   return {entradas,saidas,valorObra,extra,totalReceber,valorSub,pagoSub,recebido,
     restanteSub:valorSub-pagoSub,outrasSaidas,
     faltaReceber:Math.max(0,totalReceber-recebido),
@@ -636,7 +640,7 @@ function subTotais(subId){
   const lancs=(data.lancamentos||[])
     .filter(l=>l.tipo==="saida" && l.subcontratado_id===subId && !ehTransferencia(l));
   const totalLanc=lancs.reduce((t,l)=>t+Number(l.valor||0),0);
-  const pago=lancs.reduce((t,l)=>t+Number(l.valor_baixado||0),0);
+  const pago=lancs.reduce((t,l)=>t+baixadoDe(l),0);
   const total=Math.max(totalObras,totalLanc);
   return {total,pago,restante:total-pago};
 }
@@ -1911,7 +1915,7 @@ async function juntarDuplicada(tabela,ficaId,saiId){
     // Lancamentos: os do encaixe duplicado nao dobram o pagamento.
     for(const l of (data.lancamentos||[]).filter(x=>x[chave]===saiId)){
       if(l.alocacao_id&&duplicados.has(l.alocacao_id)
-          &&Number(l.valor_baixado||0)<=0.004&&!l.manual){
+          &&baixadoDe(l)<=0.004&&!l.manual){
         await removeRecord("lancamentos",l.id);
       }else{
         await persist("lancamentos",{...l,[chave]:ficaId,
@@ -2421,7 +2425,7 @@ async function sincronizarLancamentos(){
       };
       if(ex){
         usados.add(ex.id);
-        if(Number(ex.valor_baixado||0)>0 || ex.manual) continue; // baixado/manual: não mexe
+        if(baixadoDe(ex)>0 || ex.manual) continue; // baixado/manual: não mexe
         const mudou=ex.obra_id!==payload.obra_id||Number(ex.valor)!==payload.valor||
           ex.data_vencimento!==payload.data_vencimento||ex.competencia!==payload.competencia||
           ex.alocacao_id!==payload.alocacao_id||ex.categoria!==payload.categoria;
@@ -2430,7 +2434,7 @@ async function sincronizarLancamentos(){
         const idAuto=idDeterministico("auto:"+des.alocacao_id+":"+des.data);
         const mesmoLanc=(data.lancamentos||[]).find(l=>l.id===idAuto ||
           (l.alocacao_id===des.alocacao_id && l.data===des.data));
-        if(mesmoLanc && (Number(mesmoLanc.valor_baixado||0)>0 || mesmoLanc.manual)){
+        if(mesmoLanc && (baixadoDe(mesmoLanc)>0 || mesmoLanc.manual)){
           notice(`⚠️ Um lançamento de ${fmt(des.data)} (${money(mesmoLanc.valor)}) já foi baixado ou editado à mão e não foi alterado pela troca de pessoa no encaixe.`,"err");
           continue;
         }
@@ -2451,7 +2455,7 @@ async function sincronizarLancamentos(){
     }
     for(const ex of existentes){
       if(usados.has(ex.id)) continue;
-      if(Number(ex.valor_baixado||0)>0){
+      if(baixadoDe(ex)>0){
         notice(`⚠️ Um lançamento de <strong>${esc(rec?rec.nome:"")}</strong> (${fmt(ex.data)}, ${money(ex.valor)}) já foi baixado no Cash Flow e não foi alterado/removido pela mudança de alocação.`,"err");
         continue;
       }
@@ -3513,9 +3517,20 @@ function saldoConta(conta){
   }
   return saldo;
 }
-function valorAberto(l){ return Math.max(0,Number(l.valor||0)-Number(l.valor_baixado||0)); }
+/* Baixado VERDADEIRO = soma das baixas daquele lancamento.
+   O campo valor_baixado do banco dessincronizou (baixa via RPC
+   contava duas vezes: gatilho acertava e a funcao somava de novo,
+   ex. 76 Maverick 9.900 com baixas 3.500+2.000 mostrando 7.500).
+   Toda leitura de "ja baixado" passa por aqui; o campo gravado
+   so volta a ser verdade com o SQL de correcao aprovado. */
+function baixadoDe(l){
+  if(!l) return 0;
+  return Math.round((data.baixas||[]).filter(b=>b.lancamento_id===l.id)
+    .reduce((t,b)=>t+Number(b.valor||0),0)*100)/100;
+}
+function valorAberto(l){ return Math.max(0,Math.round((Number(l.valor||0)-baixadoDe(l))*100)/100); }
 function situacaoLancamento(l){
-  const v=Number(l.valor||0), bx=Number(l.valor_baixado||0);
+  const v=Number(l.valor||0), bx=baixadoDe(l);
   if(v<=0.004) return l.alocacao_id?"valor zerado — aguardando valor do encaixe"
     :ehAutoReceitaObra(l)?"valor zerado — aguardando valor da obra":"valor zerado";
   if(bx>=v-0.004) return "baixado";
@@ -3539,11 +3554,11 @@ function ordemCronologicaAsc(campoData){
 }
 // "Baixado na conta X na data Y" (todas as baixas, mais velha primeiro).
 function infoBaixaHtml(l){
-  if(Number(l.valor_baixado||0)<=0.004) return "";
+  if(baixadoDe(l)<=0.004) return "";
   const baixas=(data.baixas||[]).filter(b=>b.lancamento_id===l.id)
     .sort(ordemCronologicaAsc("data_baixa"));
   if(!baixas.length)
-    return `<small style="display:block">✔ Baixado ${money(l.valor_baixado)} (conta não registrada)</small>`;
+    return `<small style="display:block">✔ Baixado ${money(baixadoDe(l))} (conta não registrada)</small>`;
   return baixas.map(b=>{
     const c=(data.contas_bancarias||[]).find(x=>x.id===b.conta_id);
     return `<small style="display:block">✔ Baixado na conta ${esc(c?c.nome:"—")} na data ${fmt(b.data_baixa)}${baixas.length>1||Number(b.valor)<Number(l.valor)-0.004?" ("+money(b.valor)+")":""}</small>`;
@@ -3645,7 +3660,7 @@ async function sincronizarReceitaObra(o){
       categoria:"Receita do Trabalho",data:dataInicio,valor:valorAuto,
       descricao:DESCRICAO_RECEITA_OBRA};
     if(!semColunasCash){ rec.data_vencimento=dataInicio; rec.competencia=competencia;
-      rec.manual=false; rec.valor_baixado=baixadoAuto; }
+      rec.manual=false; rec.valor_baixado=automatico?Number(automatico.valor_baixado||0):baixadoAuto; }
     if(!migrationPendingPacote){ rec.subcontratado_id=null; rec.pessoa_id=null; rec.valor_extra=false; }
     return rec;
   };
@@ -3695,7 +3710,9 @@ async function sincronizarReceitaObra(o){
     if(excesso>0.004) aviso="receita lançada ("+money(somaImportadas)+") acima do valor da obra ("+money(valor)+") porque já foi recebida";
   }
   const alvoAuto=Math.max(0,Math.round((valor-somaImportadas-somaExtras)*100)/100);
-  const baixadoAuto=Math.max(0,Math.min(alvoAuto,recebidoTotal-baixadoImportadas-baixadoExtras));
+  // Baixado do automatico = baixas DELE. Somar recebimentos de outras
+  // entradas aqui inflava o baixado (auditoria 30/12).
+  const baixadoAuto=automatico?Math.min(alvoAuto,baixasDe(automatico.id)):0;
   if(alvoAuto<=0.004){
     // Importada ja representa o valor inteiro: nao cria outro lancamento.
     if(automatico&&baixasDe(automatico.id)<=0.004){
@@ -3709,7 +3726,7 @@ async function sincronizarReceitaObra(o){
     return {acao:"criada",detalhe:money(alvoAuto)+(baixadoAuto>0.004?", já recebido "+money(baixadoAuto):"")+(aviso?"; "+aviso:"")};
   }
   const precisa=Math.abs(Number(automatico.valor||0)-alvoAuto)>0.004
-    ||(!semColunasCash&&Math.abs(Number(automatico.valor_baixado||0)-baixadoAuto)>0.004)
+    ||(!semColunasCash&&Math.abs(baixadoDe(automatico)-baixadoAuto)>0.004)
     ||automatico.data!==dataInicio
     ||(!semColunasCash&&(automatico.competencia!==competencia||automatico.data_vencimento!==dataInicio))
     ||automatico.categoria!=="Receita do Trabalho";
@@ -3855,7 +3872,7 @@ function renderCashFlow(){
     ${abertas.length?abertas.map(l=>`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
       <input type="checkbox" class="baixa-check" value="${l.id}" aria-label="Selecionar para baixa">
       <div style="flex:1;min-width:220px"><strong>${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
-        <small style="display:block">${esc(obra(l.obra_id)?.nome||"")} · lançado ${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""}${Number(l.valor_baixado||0)>0?" · já baixado "+money(l.valor_baixado):""}</small>${infoBaixaHtml(l)}${seloPrioridadeSub(l)}</div>
+        <small style="display:block">${esc(obra(l.obra_id)?.nome||"")} · lançado ${fmt(l.data)}${l.data_vencimento?" · vence "+fmt(l.data_vencimento):""}${l.competencia?" · competência "+esc(l.competencia):""}${baixadoDe(l)>0?" · já baixado "+money(baixadoDe(l)):""}</small>${infoBaixaHtml(l)}${seloPrioridadeSub(l)}</div>
       <strong class="${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong>
       ${botaoVerArquivo(l)}
       <button class="btn small" type="button" title="Baixa total na conta e data escolhidas acima" onclick="baixaRapida('${l.id}')">✔ Baixar</button>
@@ -4084,7 +4101,7 @@ async function registrarBaixa(lancamentoId,contaId,valor,dataBaixa){
         valor:v,data_baixa:dataBaixa||iso(new Date()),
         criado_por_email:currentUser?.email||null});
       await persist("lancamentos",{...atual,
-        valor_baixado:Math.min(Number(atual.valor||0),Number(atual.valor_baixado||0)+v)});
+        valor_baixado:Math.min(Number(atual.valor||0),baixadoDe(atual)+v)});
     }
     if(atual.tipo==="entrada"){ const ob=obra(atual.obra_id);
       if(ob) await sincronizarReceitaObra(ob).catch(e=>notice("⚠️ Baixa feita, mas a receita da obra não atualizou: "+esc(e.message||e),"err")); }
@@ -4122,7 +4139,7 @@ function openBaixaForm(lancamentoId){
   if(!contas.length){ alert("Cadastre uma conta primeiro (+ Nova conta)."); return; }
   openModal(`<h2>Dar baixa</h2>
   <p class="sub">${l.tipo==="entrada"?"⬆️ A receber":"⬇️ A pagar"} · ${esc(l.categoria)}${l.descricao?" — "+esc(l.descricao):""}<br>
-  Valor total ${money(l.valor)} · já baixado ${money(l.valor_baixado||0)} · <strong>em aberto ${money(valorAberto(l))}</strong>. Pode baixar só uma parte.</p>
+  Valor total ${money(l.valor)} · já baixado ${money(baixadoDe(l))} · <strong>em aberto ${money(valorAberto(l))}</strong>. Pode baixar só uma parte.</p>
   <form id="baixaForm"><div class="form">
     <div class="field"><label>Conta *</label><select name="conta_id" class="conta-baixa-select" required>
       <option value="">Selecione a conta</option>
@@ -4163,7 +4180,7 @@ async function desfazerBaixa(id){
     }
     if(!viaBanco){
       await removeRecord("baixas",id);
-      if(l) await persist("lancamentos",{...l,valor_baixado:Math.max(0,Number(l.valor_baixado||0)-Number(b.valor))});
+      if(l) await persist("lancamentos",{...l,valor_baixado:baixadoDe(l)});
     }
     if(l&&l.tipo==="entrada"){ const ob=obra(l.obra_id);
       if(ob) await sincronizarReceitaObra(ob).catch(e=>notice("⚠️ Estorno feito, mas a receita da obra não atualizou: "+esc(e.message||e),"err")); }
@@ -4418,7 +4435,7 @@ function exportarObrasSelecionadas(){
         return `${c?c.nome:"—"} em ${fmt(b.data_baixa)} (${money(b.valor)})`;}).join(" · ");
     linhas.push([nomeObra(obra(l.obra_id)),l.data,l.data_vencimento||"",l.competencia||"",
       l.tipo,l.categoria,l.descricao||"",nomePessoaLancamento(l),
-      Number(l.valor||0).toFixed(2),Number(l.valor_baixado||0).toFixed(2),
+      Number(l.valor||0).toFixed(2),baixadoDe(l).toFixed(2),
       valorAberto(l).toFixed(2),baixas]);
   }
   const csv="\ufeff"+linhas.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(";")).join("\n");
@@ -4441,7 +4458,7 @@ function exportarRelatorioExcel(){
     linhas.push([l.data,l.data_vencimento||"",l.competencia||"",l.tipo,l.categoria,l.descricao||"",
       nomeObra(obra(l.obra_id)),
       l.pessoa_id?pessoa(l.pessoa_id)?.nome||"":l.subcontratado_id?subcontratado(l.subcontratado_id)?.nome||"":"",
-      Number(l.valor||0).toFixed(2),Number(l.valor_baixado||0).toFixed(2),valorAberto(l).toFixed(2),nomeCarro(l.carro)]);
+      Number(l.valor||0).toFixed(2),baixadoDe(l).toFixed(2),valorAberto(l).toFixed(2),nomeCarro(l.carro)]);
   }
   const csv="\ufeff"+linhas.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(";")).join("\n");
   const a=document.createElement("a");
@@ -4498,9 +4515,7 @@ function dadosExportacaoPlanilha(){
   const hojeIso=iso(new Date());
   const linhasObras=obras.map(o=>{
     const fin=obraFinanceiro(o);
-    const recebido=(data.lancamentos||[])
-      .filter(l=>l.obra_id===o.id&&l.tipo==="entrada"&&!ehTransferencia(l))
-      .reduce((t,l)=>t+Number(l.valor_baixado||0),0);
+    const recebido=fin.recebido;
     const valor=r2(fin.totalReceber), aReceber=r2(valor-recebido);
     const status=valor===0?"Em Andamento"
       :aReceber<=0.004?"Encerrado"
@@ -4629,7 +4644,7 @@ function exportarPlanilhaLancamentos(){
    e saídas separadas). Transferências ficam fora, como em todo relatório. */
 function somasSemanal(lancs){
   const soma=(tipo,campo)=>lancs.filter(l=>l.tipo===tipo)
-    .reduce((t,l)=>t+(campo==="aberto"?valorAberto(l):Number(l[campo]||0)),0);
+    .reduce((t,l)=>t+(campo==="aberto"?valorAberto(l):campo==="valor_baixado"?baixadoDe(l):Number(l[campo]||0)),0);
   return {entradas:soma("entrada","valor"),saidas:soma("saida","valor"),
     recebido:soma("entrada","valor_baixado"),pago:soma("saida","valor_baixado"),
     aReceber:soma("entrada","aberto"),aPagar:soma("saida","aberto")};
@@ -4704,7 +4719,7 @@ function htmlRelatorioSemanal(){
     <div><strong>${l.tipo==="entrada"?"⬆️":"⬇️"} ${esc(l.categoria)}</strong>${l.descricao?" — "+esc(l.descricao):""}
       <small>${l.alocacao_id?"encaixe de "+fmt(l.data):fmt(l.data)} · ${esc(nomeObra(obra(l.obra_id)))}${nomePessoaLancamento(l)?" · "+esc(nomePessoaLancamento(l)):""} · vence ${fmt(l.data_vencimento||l.data)}</small></div>
     <span class="num">${money(l.valor)}</span>
-    <span class="num">${money(l.valor_baixado||0)}</span>
+    <span class="num">${money(baixadoDe(l))}</span>
     <strong class="num ${l.tipo==="entrada"?"money-in":"money-out"}">${money(valorAberto(l))}</strong></div>`;
   const secao=(titulo,ls,total,baixado,aberto,classe)=>{
     if(!ls.length) return "";
@@ -4800,7 +4815,7 @@ function csvRelatorioSemanal(){
           l.data_vencimento||l.data,l.categoria,l.descricao||"",
           nomeObra(obra(l.obra_id)),nomePessoaLancamento(l),
           l.alocacao_id?"Encaixe de "+l.data:"Lançamento",
-          num(l.valor),num(l.valor_baixado||0),
+          num(l.valor),num(baixadoDe(l)),
           num(tipo==="entrada"?valorAberto(l):0),
           num(tipo==="saida"?valorAberto(l):0)]);
       if(ls.length)
@@ -4891,7 +4906,7 @@ function passaFiltroRel(l,opts={}){
       &&!relFiltro.categorias.has(categoriaCanonica(l.categoria))) return false;
   if(relFiltro.tipo&&l.tipo!==relFiltro.tipo) return false;
   if(relFiltro.situacao){
-    const bx=Number(l.valor_baixado||0),v=Number(l.valor||0);
+    const bx=baixadoDe(l),v=Number(l.valor||0);
     const sit=bx>=v-0.004&&v>0?"baixado":bx>0.004?"parcial":"aberto";
     if(sit!==relFiltro.situacao) return false;
   }
@@ -5106,7 +5121,7 @@ function linhaLancRel(l,extra=""){
 function htmlPdfPorObra(lancs,obrasOrdenadas){
   const soma=(ls,fn)=>ls.reduce((t,l)=>t+fn(l),0);
   const vals=ls=>[money(soma(ls,l=>Number(l.valor||0))),
-    money(soma(ls,l=>Number(l.valor_baixado||0))),
+    money(soma(ls,l=>baixadoDe(l))),
     money(soma(ls,l=>valorAberto(l)))];
   const linha=(rotulo,ls,classe)=>`<tr class="${classe||""}"><td>${rotulo}</td>`
     +vals(ls).map(v=>`<td class="num">${v}</td>`).join("")+"</tr>";
@@ -5159,7 +5174,7 @@ function htmlPdfPorObra(lancs,obrasOrdenadas){
     }
     html+=`<tr class="pdf-total"><td>${esc(nomeObra(o))} — Total</td>
       <td class="num">⬆️ ${money(soma(ent,l=>Number(l.valor||0)))} · ⬇️ ${money(soma(sai,l=>Number(l.valor||0)))}</td>
-      <td class="num">⬆️ ${money(soma(ent,l=>Number(l.valor_baixado||0)))} · ⬇️ ${money(soma(sai,l=>Number(l.valor_baixado||0)))}</td>
+      <td class="num">⬆️ ${money(soma(ent,l=>baixadoDe(l)))} · ⬇️ ${money(soma(sai,l=>baixadoDe(l)))}</td>
       <td class="num">⬆️ ${money(soma(ent,l=>valorAberto(l)))} · ⬇️ ${money(soma(sai,l=>valorAberto(l)))}</td></tr>`;
     html+="</tbody></table>";
   }
@@ -5167,7 +5182,7 @@ function htmlPdfPorObra(lancs,obrasOrdenadas){
   html+=`<h2>Total geral do filtro</h2><table><tbody>
   <tr class="pdf-total"><td>⬆️ Entradas · ⬇️ Saídas</td>
   <td class="num">⬆️ ${money(soma(entT,l=>Number(l.valor||0)))} · ⬇️ ${money(soma(saiT,l=>Number(l.valor||0)))}</td>
-  <td class="num">⬆️ ${money(soma(entT,l=>Number(l.valor_baixado||0)))} · ⬇️ ${money(soma(saiT,l=>Number(l.valor_baixado||0)))}</td>
+  <td class="num">⬆️ ${money(soma(entT,l=>baixadoDe(l)))} · ⬇️ ${money(soma(saiT,l=>baixadoDe(l)))}</td>
   <td class="num">⬆️ ${money(soma(entT,l=>valorAberto(l)))} · ⬇️ ${money(soma(saiT,l=>valorAberto(l)))}</td></tr>
   </tbody></table>`;
   return html;
@@ -5242,7 +5257,7 @@ function renderRelatorios(){
     <div class="rel-rolagem">
     ${obrasVisiveis.length?obrasVisiveis.map(({o,ls})=>{
       const soma=(fn)=>ls.filter(fn).reduce((t,l)=>t+Number(l.valor||0),0);
-      const baixado=(fn)=>ls.filter(fn).reduce((t,l)=>t+Number(l.valor_baixado||0),0);
+      const baixado=(fn)=>ls.filter(fn).reduce((t,l)=>t+baixadoDe(l),0);
       const abertoSoma=(fn)=>ls.filter(fn).reduce((t,l)=>t+valorAberto(l),0);
       const ent=l=>l.tipo==="entrada", sai=l=>l.tipo==="saida";
       const recObra=soma(ent), custoObra=soma(sai);
@@ -5270,11 +5285,11 @@ function renderRelatorios(){
             html+=linha(`&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<button class="btn small" type="button"
               onclick="alternarAbertoRel(this.dataset.k)" data-k="${esc(chaveCat)}">${catAberta?"−":"+"}</button> ${esc(cat)} <span class="hint">(${daCat.length})</span>`,
               [money(daCat.reduce((t,l)=>t+Number(l.valor||0),0)),
-               money(daCat.reduce((t,l)=>t+Number(l.valor_baixado||0),0)),
+               money(daCat.reduce((t,l)=>t+baixadoDe(l),0)),
                money(daCat.reduce((t,l)=>t+valorAberto(l),0))],false);
             if(catAberta) for(const l of daCat){
               html+=linha(`&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;${fmt(l.data)} · ${esc(l.descricao||l.categoria)}${nomePessoaLancamento(l)?" · "+esc(nomePessoaLancamento(l)):""}${infoBaixaHtml(l)}`,
-                [money(l.valor),money(l.valor_baixado||0),money(valorAberto(l))],false);
+                [money(l.valor),money(baixadoDe(l)),money(valorAberto(l))],false);
             }
           }
         }
@@ -5651,7 +5666,7 @@ function renderMovimentacao(){
     .filter(l=>buscaLancamento(l,q))
     .filter(l=>{ const st=$("#movFiltroStatus")?.value||"";
       if(!st) return true;
-      const bx=Number(l.valor_baixado||0),v=Number(l.valor||0);
+      const bx=baixadoDe(l),v=Number(l.valor||0);
       return st==="aberto"?bx<=0.004:st==="parcial"?(bx>0.004&&bx<v-0.004):bx>=v-0.004&&v>0; })
     .sort(ordemCronologicaAsc("data"));
   const entradas=todos.filter(l=>l.tipo==="entrada").length;
@@ -5699,7 +5714,7 @@ function renderMovimentacao(){
     <p style="font-size:15px"><strong>🔎 Lançamentos encontrados para “${esc(busca.value)}”</strong>
       <span class="hint">(${todos.length} registro(s), incluindo baixados — limpe o filtro para voltar)</span></p>
     ${todos.length?todos.map(l=>{
-      const bx=Number(l.valor_baixado||0),v=Number(l.valor||0);
+      const bx=baixadoDe(l),v=Number(l.valor||0);
       const situacao=v<=0.004?"⚠️ valor zerado":bx>=v-0.004?"✅ baixado":bx>0.004?"◐ parcial":"⏳ em aberto";
       return `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)">
         <div style="flex:1;min-width:220px">
@@ -5918,8 +5933,8 @@ async function openMovimentacaoForm(id=null){
       alert("Lançamento precisa de valor maior que zero. Zerado só nos dois casos automáticos: valor da obra ainda não inserido e encaixe ainda sem valor.");
       $("#f_mov_valor")?.focus(); return;
     }
-    if(editandoAuto && valorDigitado<Number(atual.valor_baixado||0)-0.004){
-      alert("Ocorrência: já foram baixados "+money(atual.valor_baixado)+" deste lançamento. O valor não pode ficar abaixo do baixado — estorne a baixa primeiro ou lance um valor maior.");
+    if(editandoAuto && valorDigitado<baixadoDe(atual)-0.004){
+      alert("Ocorrência: já foram baixados "+money(baixadoDe(atual))+" deste lançamento. O valor não pode ficar abaixo do baixado — estorne a baixa primeiro ou lance um valor maior.");
       $("#f_mov_valor")?.focus(); return;
     }
     if(v.ja_baixar && !v.baixa_conta_id){
@@ -6134,7 +6149,7 @@ async function deleteLancamento(id){
   const l=(data.lancamentos||[]).find(x=>x.id===id);
   if(!l) return;
   const alocacaoLigada=l.alocacao_id?data.alocacoes.find(a=>a.id===l.alocacao_id):null;
-  if(alocacaoLigada && Number(l.valor_baixado||0)>0.004){
+  if(alocacaoLigada && baixadoDe(l)>0.004){
     alert("Este lançamento veio de um encaixe e já tem baixa. Desfaça a baixa no Conta Cash Flow antes de excluir."); return;
   }
   if(supabaseClient && currentUser && migrationPendingLote5){
